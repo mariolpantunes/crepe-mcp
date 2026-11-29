@@ -268,16 +268,7 @@ loads every enabled schema up front.
 | `CREPE_HEADLESS_BROWSER_PATH` | JavaScript-heavy `fetch_webpage` | Auto-detected from Chromium / Chrome / Brave |
 | `CREPE_LIBREOFFICE_PATH` | PPTX to PNG rendering | Auto-detected (`libreoffice` on PATH or Mac App) |
 | `CREPE_DRAWIO_PATH` | Headless diagram export | Auto-detected (`drawio` / `draw.io` on PATH) |
-| `CREPE_ENV_FILE` | Loading the API keys | Registered by setup: `<repo>/.env` |
-
-**API keys** live in `.env` at the repository root (gitignored, mode 600), never in the agent host configs: setup registers only `CREPE_ENV_FILE`, and every sub-server loads the file at startup. A variable already set in the environment wins over the file.
-
-```bash
-# ~/git/crepe-mcp/.env
-CREPE_TAVILY_API_KEY=tvly-...
-CREPE_SEMANTIC_SCHOLAR_API_KEY=...
-CREPE_OPENALEX_API_KEY=...
-```
+| `CREPE_ENV_FILE` | Loading the API keys | Registered by setup when the key file exists (see below) |
 
 ### API keys
 
@@ -285,8 +276,13 @@ API keys are never written to client configs (Goose, Claude, AGY) or to the shel
 them at start from the first existing file of: `$CREPE_ENV_FILE`, `~/.config/crepe-mcp/.env`, `./.env`.
 Variables already present in the process environment win over the file. Start from [`.env.example`](.env.example)
 and keep the file private (`chmod 600`; the servers warn otherwise). `./setup.py --install` stores a key there for you,
-taken from the environment or a hidden prompt, and never prints it. The repository carries a pre-commit and CI check
-that fails on a key-like literal.
+taken from the environment or a hidden prompt, and never prints it. Setup writes to `$CREPE_ENV_FILE`, else
+`~/.config/crepe-mcp/.env`, else an existing `<repo>/.env`, and registers that path as `CREPE_ENV_FILE` in each
+client. Re-installing keeps the other `env` values already in a client config. The repository carries a pre-commit
+and CI check that fails on a key-like literal.
+
+On macOS, apps started from the Finder or Dock do not see the Homebrew or MacTeX folders, so each server appends
+`/opt/homebrew/bin`, `/usr/local/bin` and `/Library/TeX/texbin` to its `PATH`.
 
 ---
 

@@ -224,12 +224,18 @@ API_KEY_VARS = {
 
 
 def env_file_path() -> Path:
-    """The `.env` the servers read their API keys from (same default as crepe_mcp.config)."""
+    """The `.env` holding the API keys.
+
+    `$CREPE_ENV_FILE`, else the user config file, else an existing `<repo>/.env` (so a new key is never
+    stored in a second file that would hide it), else the user config file, to be created.
+    """
     explicit = os.environ.get("CREPE_ENV_FILE", "").strip()
     if explicit:
         return Path(explicit).expanduser()
     config_home = Path(os.environ.get("XDG_CONFIG_HOME", "") or Path.home() / ".config")
-    return config_home / "crepe-mcp" / ".env"
+    default = config_home / "crepe-mcp" / ".env"
+    repo = Path(SCRIPT_DIR) / ".env"
+    return repo if repo.is_file() and not default.is_file() else default
 
 
 def env_file_has(name: str) -> bool:
@@ -671,10 +677,15 @@ def update_json_mcp_config(
     mcp_servers.pop("crepe", None)  # removed monolith entry of older installs
     for sub in SUB_SERVERS:
         cmd_path = str(VENV_DIR / "bin" / sub["cmd"])
+        # As for Goose, re-installing keeps env values this run was not given again, except API keys
+        # left by older installs: those belong in the .env only.
+        key_vars = {name for name, _ in API_KEY_VARS.values()}
+        previous = (mcp_servers.get(sub["name"]) or {}).get("env") or {}
+        previous = {k: v for k, v in previous.items() if k not in key_vars}
         mcp_servers[sub["name"]] = {
             "command": cmd_path,
             "args": [],
-            "env": envs,
+            "env": {**previous, **envs},
         }
     print(f"📦 Configured {client_name} mode: {len(SUB_SERVERS)} Separate Sub-Servers")
 
@@ -846,6 +857,10 @@ def run_install(args: argparse.Namespace) -> None:
 
     # 7. Build env dict
     envs = {}
+    key_file = env_file_path()
+    if key_file.is_file():
+        # Absolute but not resolved: a symlinked .env stays valid when its target moves with the link.
+        envs["CREPE_ENV_FILE"] = str(key_file.absolute())
     if browser_path:
         envs["CREPE_HEADLESS_BROWSER_PATH"] = browser_path
     if libreoffice_path:
