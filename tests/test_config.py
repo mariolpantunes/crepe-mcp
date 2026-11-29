@@ -74,5 +74,23 @@ class TestLoadEnv(unittest.TestCase):
             os.environ.pop("CREPE_T_SECRET", None)
 
 
+class TestToolPath(unittest.TestCase):
+    def _extended(self, platform: str, path: str) -> str:
+        with (
+            mock.patch.dict(os.environ, {"PATH": path}),
+            mock.patch.object(config.sys, "platform", platform),
+            mock.patch.object(config.os.path, "isdir", lambda d: d != "/usr/local/bin"),
+        ):
+            config.extend_tool_path()
+            return os.environ["PATH"]
+
+    def test_macos_appends_existing_missing_folders_once(self):
+        got = self._extended("darwin", os.pathsep.join(["/usr/bin", "/opt/homebrew/bin"]))
+        self.assertEqual(got.split(os.pathsep), ["/usr/bin", "/opt/homebrew/bin", "/Library/TeX/texbin"])
+
+    def test_other_platforms_are_untouched(self):
+        self.assertEqual(self._extended("linux", "/usr/bin"), "/usr/bin")
+
+
 if __name__ == "__main__":
     unittest.main()

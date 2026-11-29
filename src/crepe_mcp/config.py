@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 ENV_FILE_VAR = "CREPE_ENV_FILE"
+# Homebrew and MacTeX folders, missing from the PATH of apps started by the macOS GUI.
+MACOS_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/Library/TeX/texbin")
 
 
 def candidate_files() -> list[Path]:
@@ -55,3 +57,12 @@ def load_env() -> Path | None:
             os.environ.setdefault(key, value)
         return path
     return None
+
+
+def extend_tool_path() -> None:
+    """On macOS, append the existing tool folders missing from PATH, so `pandoc` and `lualatex` are found."""
+    if sys.platform != "darwin":
+        return
+    parts = [part for part in os.environ.get("PATH", os.defpath).split(os.pathsep) if part]
+    parts += [d for d in MACOS_TOOL_DIRS if d not in parts and os.path.isdir(d)]
+    os.environ["PATH"] = os.pathsep.join(parts)
