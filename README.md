@@ -266,6 +266,7 @@ loads every enabled schema up front.
 | `CREPE_SEMANTIC_SCHOLAR_API_KEY` | `academic_search` rate limits | Optional, from the `.env` file (public tier used if unset) |
 | `CREPE_OPENALEX_API_KEY` | `openalex_search` daily budget | Optional, from the `.env` file (without it the free budget is shared per IP address) |
 | `CREPE_HEADLESS_BROWSER_PATH` | JavaScript-heavy `fetch_webpage` | Auto-detected from Chromium / Chrome / Brave |
+| `CREPE_BROWSER_IDLE_TIMEOUT` | Freeing the idle `fetch_webpage` browser | `600` seconds; `0` keeps Chromium open until the server stops |
 | `CREPE_LIBREOFFICE_PATH` | PPTX to PNG rendering | Auto-detected (`libreoffice` on PATH or Mac App) |
 | `CREPE_DRAWIO_PATH` | Headless diagram export | Auto-detected (`drawio` / `draw.io` on PATH) |
 | `CREPE_ENV_FILE` | Loading the API keys | Registered by setup: `<repo>/.env` |
