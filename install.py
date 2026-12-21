@@ -24,7 +24,7 @@ from pathlib import Path
 try:
     import yaml
 except ImportError:
-    # Not fatal: setup.py is normally launched with the *system* interpreter, which
+    # Not fatal: install.py is normally launched with the *system* interpreter, which
     # is under no obligation to ship PyYAML. Only the Goose target needs it, and by
     # the time we get there ensure_venv() has installed it into VENV_DIR as a CREPE
     # dependency. See load_yaml() for the fallback.

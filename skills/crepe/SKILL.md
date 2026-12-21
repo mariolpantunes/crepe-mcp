@@ -2,7 +2,7 @@
 name: crepe
 description: Build slide decks (PDF, PPTX), A4 reports (PDF, DOCX), Excel workbooks and draw.io figures, search papers and the web, and read existing PDF/DOCX/Markdown files, with the CREPE MCP tools. Use for any deck, report, workbook, diagram, literature search or file to read.
 license: MIT
-compatibility: Needs the crepe-* MCP servers (run setup.py --install in the crepe-mcp repo). PDF output needs pandoc and lualatex; PPTX/DOCX previews need LibreOffice; reading non-PDF files needs pandoc; diagrams need draw.io; fetch_webpage uses Chromium.
+compatibility: Needs the crepe-* MCP servers (run install.py --install in the crepe-mcp repo). PDF output needs pandoc and lualatex; PPTX/DOCX previews need LibreOffice; reading non-PDF files needs pandoc; diagrams need draw.io; fetch_webpage uses Chromium.
 metadata:
   author: Mario Antunes
   version: "0.5.0"

@@ -26,7 +26,7 @@ def _find_libreoffice() -> list[str] | None:
 
     Checks (in order): CREPE_LIBREOFFICE_PATH override, `soffice`/`libreoffice`
     on PATH, the macOS app bundle, and — Linux only — a Flatpak install of
-    org.libreoffice.LibreOffice. Mirrors setup.py's find_headless_browser().
+    org.libreoffice.LibreOffice. Mirrors install.py's find_headless_browser().
     """
     override = os.environ.get("CREPE_LIBREOFFICE_PATH", "").strip()
     if override:

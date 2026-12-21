@@ -1,4 +1,4 @@
-"""tests/test_setup_keys.py — setup.py keeps API keys in the .env and out of client configs.
+"""tests/test_setup_keys.py — install.py keeps API keys in the .env and out of client configs.
 
 Run with: python -m unittest tests.test_setup_keys -v
 """

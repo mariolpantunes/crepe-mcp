@@ -1,4 +1,4 @@
-"""tests/test_skill.py — the crepe agent skill and the resilience of setup.py.
+"""tests/test_skill.py — the crepe agent skill and the resilience of install.py.
 
 Run with: python -m unittest tests.test_skill -v
 """
@@ -35,7 +35,7 @@ active_provider: x
 
 
 def load_setup():
-    spec = importlib.util.spec_from_file_location("crepe_setup", ROOT / "setup.py")
+    spec = importlib.util.spec_from_file_location("crepe_setup", ROOT / "install.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["crepe_setup"] = mod
     spec.loader.exec_module(mod)
@@ -158,13 +158,10 @@ class SkillTests(unittest.TestCase):
             self.assertTrue(report.valid, report.issues)
 
     def test_sdist_carries_the_installer_and_the_skill(self):
-        import tomllib
-
         root = self.SKILL_DIR.parents[1]
-        config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-        included = config["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
-        for needed in ("setup.py", "skills/"):
-            self.assertIn(needed, included)
+        manifest = (root / "MANIFEST.in").read_text(encoding="utf-8")
+        for needed in ("include install.py", "recursive-include skills *"):
+            self.assertIn(needed, manifest)
 
     def test_dg_script_help_exits_zero_on_stdout(self):
         import subprocess

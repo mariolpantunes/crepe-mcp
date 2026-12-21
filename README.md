@@ -172,29 +172,29 @@ Reads existing documents without any model, so an agent can work on a long file 
 
 ## Setup & Configuration
 
-CREPE includes an automated installer script (`setup.py`) that detects your system dependencies, registers extensions into Goose (and other agents), and configures environment variables.
+CREPE includes an automated installer script (`install.py`) that detects your system dependencies, registers extensions into Goose (and other agents), and configures environment variables.
 
 ### Automated Setup
 
 ```bash
 # Standard installation for Goose and detected agents
-./setup.py --install
+./install.py --install
 
 # Install specifically for Goose
-./setup.py --install --target goose
+./install.py --install --target goose
 
 # Enable all 6 sub-servers up front — REQUIRED for ACP providers such as
 # claude-acp, gemini-cli, cursor-agent or codex, which cannot reach Goose's
 # Extension Manager to switch a disabled sub-server on. See "Sub-server
 # enablement" below.
-./setup.py --install --target goose --enable-all
+./install.py --install --target goose --enable-all
 
 # Non-interactive installation with custom paths (API keys: see "API keys" below)
-./setup.py --install -y \
+./install.py --install -y \
   --browser-path "/usr/bin/chromium"
 
 # Uninstall CREPE from all agent configs and shell profiles
-./setup.py --uninstall
+./install.py --uninstall
 ```
 
 ### CLI Options & Configuration Flags
@@ -212,7 +212,7 @@ CREPE includes an automated installer script (`setup.py`) that detects your syst
 
 ### Resilient install
 
-Re-running `setup.py --install` is safe:
+Re-running `install.py --install` is safe:
 
 - Only the CREPE blocks of `~/.config/goose/config.yaml` are edited. Comments, key order and every other setting stay as they were. If the file has an unexpected layout the script verifies the edit and falls back to a full rewrite.
 - A timestamped backup (`config.yaml.bak-YYYYMMDD-HHMMSS`, newest 5 kept) is written first, and the new file is swapped in atomically.
@@ -222,11 +222,11 @@ Re-running `setup.py --install` is safe:
 
 ### Agent skill
 
-`skills/crepe/SKILL.md` is the agent usage guide, in the open [Agent Skills](https://agentskills.io) format: a short router (which server for which task, tool order, hard rules) plus one reference file per domain with the Markdown syntax, parameters, lint output and troubleshooting that used to live in `AGENTS.md`. `setup.py --install` copies the skill folder (`SKILL.md`, `references/`, `scripts/`) to `~/.agents/skills/crepe/`. Goose lists installed skills in the agent prompt, so the agent learns about CREPE even while its extensions are still disabled.
+`skills/crepe/SKILL.md` is the agent usage guide, in the open [Agent Skills](https://agentskills.io) format: a short router (which server for which task, tool order, hard rules) plus one reference file per domain with the Markdown syntax, parameters, lint output and troubleshooting that used to live in `AGENTS.md`. `install.py --install` copies the skill folder (`SKILL.md`, `references/`, `scripts/`) to `~/.agents/skills/crepe/`. Goose lists installed skills in the agent prompt, so the agent learns about CREPE even while its extensions are still disabled.
 
 ### Sub-server enablement
 
-`setup.py --install` registers all six sub-servers but leaves only
+`install.py --install` registers all six sub-servers but leaves only
 **crepe-research** enabled. The other five are written with `enabled: false` plus a
 `description` naming their tools and trigger, which Goose's Extension Manager reads
 to switch them on when a task needs them. That keeps ~88% of CREPE's tool schema
@@ -249,7 +249,7 @@ Measured on Goose 1.49.0 with an identical "build a deck" prompt:
 So install with `--enable-all` whenever the active provider is ACP-based:
 
 ```bash
-./setup.py --install --target goose --enable-all
+./install.py --install --target goose --enable-all
 ```
 
 Nothing is lost. ACP hosts defer MCP tool *schemas* behind their own tool-search and
@@ -284,7 +284,7 @@ CREPE_OPENALEX_API_KEY=...
 API keys are never written to client configs (Goose, Claude, AGY) or to the shell profile. Each server loads
 them at start from the first existing file of: `$CREPE_ENV_FILE`, `~/.config/crepe-mcp/.env`, `./.env`.
 Variables already present in the process environment win over the file. Start from [`.env.example`](.env.example)
-and keep the file private (`chmod 600`; the servers warn otherwise). `./setup.py --install` stores a key there for you,
+and keep the file private (`chmod 600`; the servers warn otherwise). `./install.py --install` stores a key there for you,
 taken from the environment or a hidden prompt, and never prints it. The repository carries a pre-commit and CI check
 that fails on a key-like literal.
 
@@ -313,9 +313,9 @@ pre-commit install                                   # hooks mirror CI
 ```
 
 - ruff (`ruff check .` and `ruff format --check .`), basedpyright, vulture and pre-commit run from the system install; CI pins the same versions as `.github/workflows/main.yml`. Run `ruff format .` before committing.
-- The sdist carries `setup.py` and `skills/`, so an unpacked sdist installs the servers and the skill like a clone; the wheel holds only the Python package and the `crepe-*` commands.
+- The sdist carries `install.py` and `skills/`, so an unpacked sdist installs the servers and the skill like a clone; the wheel holds only the Python package and the `crepe-*` commands.
 - The pre-commit hook `venv matches CI` reinstalls the package into `./venv` (non-editable) before the checks, so the servers always run the code that passed them. Coverage has a floor that only goes up.
-- `skills/crepe/` is the agent skill (Agent Skills format); `./setup.py --install` copies it to `~/.agents/skills/crepe/` and `--uninstall` removes it. `tests/agent_prompts/` holds smoke-test prompts for it. The repo's `.agents/` folder is local agent state (plans, local MCP configs) and is git-ignored.
+- `skills/crepe/` is the agent skill (Agent Skills format); `./install.py --install` copies it to `~/.agents/skills/crepe/` and `--uninstall` removes it. `tests/agent_prompts/` holds smoke-test prompts for it. The repo's `.agents/` folder is local agent state (plans, local MCP configs) and is git-ignored.
 
 ---
 
@@ -350,17 +350,17 @@ pre-commit install                                   # hooks mirror CI
 - **New `list_changes` tool** (`crepe-reader`, 9 tools now): tracked insertions, deletions and comments of a DOCX with author, date, the text a comment is attached to and the section.
 - **Reader fixes**: a document with repeated caption numbers (a restarted appendix) no longer fails to open (the repeats become `table:1-2`, `table:1-3`); pandoc runs with `--sandbox`, so a LaTeX `\input` cannot pull in a local file or step outside `CREPE_READER_ROOTS`; `document_to_markdown` refuses to replace its source or an existing file unless `overwrite=true`; `read_section` continues long sections and oversized paragraphs with a cursor instead of cutting them silently.
 - **More reader fixes**: nested list items and the code inside them are stored once (no doubled search hits); a heading followed by a long block no longer leaves an empty first page; tables keep every header row (`group / column`) and merged cells keep their columns aligned; `list_changes` anchors survive nested comments and comments that span paragraphs; the converted Office PDFs behind `render_page_image` are owner-only and expire after 7 days of disuse.
-- **`setup.py`**: JSON client configs (`~/.claude.json`, AGY) get a timestamped backup (the newest five are kept, so the original survives later installs) and are written atomically; an unchanged config is left alone.
+- **`install.py`**: JSON client configs (`~/.claude.json`, AGY) get a timestamped backup (the newest five are kept, so the original survives later installs) and are written atomically; an unchanged config is left alone.
 - **Worker pools are safer**: a worker with unreadable output loses only its own pages (the parent computes them), and all geometry and render workers share one deadline instead of one timeout each.
 - **One `.env` loader**: the second loader from the macOS merge (`crepe_mcp._env`, run at import) is removed; `crepe_mcp.config` is the only one. Semantic Scholar requests are paced and retried with backoff, and Playwright profiles are found under the system temp folder (macOS).
-- **Packaging and tooling**: the sdist carries `setup.py` and `skills/`; `ruff format --check` joins the pre-commit and CI gate; `crepe_mcp.__version__` now follows the package version, with a test; `dg.py --help` exits 0.
+- **Packaging and tooling**: the sdist carries `install.py` and `skills/`; `ruff format --check` joins the pre-commit and CI gate; `crepe_mcp.__version__` now follows the package version, with a test; `dg.py --help` exits 0.
 
 ### 0.3.0 (breaking)
 
 - **Monolith removed.** The all-in-one `crepe-mcp` server and `setup.py --legacy` are gone; use the six sub-servers (`crepe-presentations`, `crepe-documents`, `crepe-research`, `crepe-spreadsheets`, `crepe-diagrams`, `crepe-reader`). `./setup.py --install` and `--uninstall` also remove the stale `crepe` entry old installs wrote.
-- **API keys live in a `.env` file**, loaded by the servers (`$CREPE_ENV_FILE`, `~/.config/crepe-mcp/.env`, `./.env`). `setup.py` no longer reads `keys.md`, accepts `--tavily-key`/`--ss-key`, or writes keys into client configs. Move any key still present in an old client config into the `.env` and rotate it.
+- **API keys live in a `.env` file**, loaded by the servers (`$CREPE_ENV_FILE`, `~/.config/crepe-mcp/.env`, `./.env`). `install.py` no longer reads `keys.md`, accepts `--tavily-key`/`--ss-key`, or writes keys into client configs. Move any key still present in an old client config into the `.env` and rotate it.
 - **New `crepe-reader` sub-server** (8 tools) that reads PDF, DOCX, ODT, EPUB, HTML, LaTeX, Markdown, PPTX, XLSX and more.
-- **`AGENTS.md` replaced by the `crepe` agent skill** (`skills/crepe/`, Agent Skills format), installed to `~/.agents/skills/crepe/` by `setup.py`.
+- **`AGENTS.md` replaced by the `crepe` agent skill** (`skills/crepe/`, Agent Skills format), installed to `~/.agents/skills/crepe/` by `install.py`.
 - Tooling: `requirements.txt` and the `dev` extra removed (`pip install . --group test`), pre-commit and CI share one gate with a coverage floor, and a hook rejects key-like literals.
 
 ---

@@ -1,0 +1,3 @@
+include install.py CITATION.cff
+recursive-include skills *
+global-exclude __pycache__ *.py[cod]

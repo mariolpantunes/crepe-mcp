@@ -211,7 +211,7 @@ tempCodeRunnerFile.py
 
 # AI coding agents (local config/state dirs, not project source).
 # .agents/ is local working state (PLAN.md, TODO.md, mcp_config.json) and is never tracked: the
-# shipped skill lives in skills/ and is installed into ~/.agents/skills by setup.py.
+# shipped skill lives in skills/ and is installed into ~/.agents/skills by install.py.
 .agents/
 .claude/
 .goose/

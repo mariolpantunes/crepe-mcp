@@ -7,8 +7,8 @@ Read when: a CREPE tool is missing, a compile fails, a call returns an error, or
 CREPE is six MCP servers: `crepe-presentations`, `crepe-documents`, `crepe-research`, `crepe-spreadsheets`, `crepe-diagrams`, `crepe-reader`. Each runs from `<crepe-mcp repo>/venv/bin/<name>`.
 
 - Goose gates them: only `crepe-research` is on by default, the rest are `enabled: false` with a description. Turn one on with `manage_extensions` (action `enable`).
-- Hosts that run Goose through an ACP provider (`claude-acp`, `gemini-cli`, `cursor-agent`, `codex`) cannot reach `manage_extensions`, so disabled servers can never be switched on. The user must install with `./setup.py --install --target goose --enable-all`. Those hosts defer tool schemas behind their own tool search, so search by tool name (for example `compile_presentation`).
-- Not registered at all: the user runs `./setup.py --install` in the crepe-mcp repo. Then restart the host.
+- Hosts that run Goose through an ACP provider (`claude-acp`, `gemini-cli`, `cursor-agent`, `codex`) cannot reach `manage_extensions`, so disabled servers can never be switched on. The user must install with `./install.py --install --target goose --enable-all`. Those hosts defer tool schemas behind their own tool search, so search by tool name (for example `compile_presentation`).
+- Not registered at all: the user runs `./install.py --install` in the crepe-mcp repo. Then restart the host.
 - The server list is fixed: there is no all-in-one `crepe-mcp` server any more.
 
 ## Errors
@@ -33,7 +33,7 @@ CREPE is six MCP servers: `crepe-presentations`, `crepe-documents`, `crepe-resea
 
 ## Environment
 
-Set by `./setup.py --install`; keys are never written to client configs.
+Set by `./install.py --install`; keys are never written to client configs.
 
 | Variable | Used by | Where it comes from |
 |----------|---------|---------------------|
