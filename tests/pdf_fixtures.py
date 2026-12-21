@@ -23,6 +23,8 @@ from unittest import mock
 
 import pymupdf as fitz
 
+from crepe_mcp.reader import repeat
+
 PAPERS = {"a4": (595.0, 842.0), "letter": (612.0, 792.0)}
 ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 RED = (0.85, 0.1, 0.1)
@@ -665,6 +667,7 @@ class IsolatedTestCase(unittest.TestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        repeat.reset()  # tests repeat calls on equal documents
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp_path = Path(tmp.name)

@@ -35,7 +35,7 @@ from crepe_mcp.reader.legacy import convert_legacy
 from crepe_mcp.reader.schema import SCHEMA
 from crepe_mcp.reader.structure import build_structure
 
-EXTRACTOR_VERSION = "32"
+EXTRACTOR_VERSION = "33"
 MAX_OPEN_STORES = 8
 
 _FINGERPRINTS: dict[tuple[str, int, int], str] = {}

@@ -326,6 +326,12 @@ pre-commit install                                   # hooks mirror CI
 
 ## Release notes
 
+### Unreleased
+
+- **Broken math fonts repaired**: PDFs whose `ToUnicode` map holds half surrogate pairs (seen with Aspose and Cambria Math) no longer read as U+FFFD; the map is rebuilt in memory from the embedded font.
+- **Unreadable equations**: an equation still missing symbols, or with brackets drawn as shapes, is returned by `get_asset` as `format: "unreadable"` with its image; `open_document` lists them. PDF equations are returned as linear text only (the MathML repeated it).
+- **Loop guard**: an identical reply is sent once; the second time a short notice, then an error. `again=true` sends it again, and the memory expires after 15 idle minutes.
+
 ### 0.5.0
 
 - **`openalex_search` in `crepe-research`** (7 tools): OpenAlex works with venue, year, DOI, citation count and abstract; no key needed (the free daily budget is shared per IP address), optional `CREPE_OPENALEX_API_KEY` gives its own budget.

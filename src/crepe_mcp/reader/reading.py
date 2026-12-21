@@ -168,6 +168,9 @@ def search(store: DocumentStore, query: str, first: int, last: int, max_hits: in
     }
     if total == 0:
         reply["hint"] = "No match. Words match from their start ('Fig' finds 'Figure'); try a shorter or other term."
+        damaged = [p["page"] for p in store.pages(first, last) if "\ufffd" in p["text"]]
+        if damaged:
+            reply["hint"] += f" Pages {damaged} hold unreadable symbols: look at them with render_page_image."
     elif total > len(hits):
         reply["hint"] = f"Showing the first {len(hits)} of {total} hits; refine the query or raise max_hits."
     return reply

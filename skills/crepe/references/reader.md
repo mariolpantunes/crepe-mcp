@@ -30,6 +30,8 @@ document_to_markdown(path, output_path, part?, overwrite?)   -> whole document a
 
 - PDF: the real page numbers. A bundle (cover sheet, manuscript, response letter) shows its `parts`; use `part="manuscript"` to stay inside the main copy.
 - Other formats have no pages: a "page" is a reading chunk of about 3,500 characters cut between blocks. Page numbers are stable for a given file but are not printed pages.
+- A reply already given is not sent again: a repeated call answers "Same result", then fails. Do something else; pass `again=true` only if the earlier reply left your context.
+- An equation with `format: unreadable` has no usable text: read its attached image.
 - `open_document` warns about PDF pages without a text layer (scans). They cannot be read as text: use `render_page_image`.
 
 ## Limits

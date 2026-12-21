@@ -37,6 +37,7 @@ from crepe_mcp.reader.heuristics import (
     SAME_SIZE,
     Metrics,
 )
+from crepe_mcp.reader.unicode_repair import open_pdf
 
 EXTRACT_FLAGS = fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_MEDIABOX_CLIP
 PAGE_LABEL_RE = re.compile(r"^page\s+#(?:\s+of\s+#)?$|^-\s*#\s*-$", re.IGNORECASE)
@@ -362,7 +363,7 @@ def _order(page: Page, two_columns: bool, row: float) -> None:
 
 def extract(pdf_path: str | Path) -> list[Page]:
     """Extract every page of a PDF into classified, ordered line records."""
-    with fitz.open(str(pdf_path)) as doc:
+    with open_pdf(pdf_path) as doc:
         pages = [_read_page(doc[i], i + 1) for i in range(len(doc))]
     metrics = measure(pages)
     _classify_margins(pages, metrics)

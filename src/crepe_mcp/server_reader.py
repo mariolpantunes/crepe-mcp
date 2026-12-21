@@ -29,7 +29,8 @@ from fastmcp.utilities.types import Image
 from mcp.types import TextContent
 from pydantic import Field
 
-from crepe_mcp.reader import crops, reading
+from crepe_mcp.reader import crops, reading, repeat
+from crepe_mcp.reader.assets import UNREADABLE
 from crepe_mcp.reader.common import ReaderError, page_span, resolve_path
 from crepe_mcp.reader.figures import figure_url, image_png, resolve_figure
 from crepe_mcp.reader.markdown_export import export_markdown
@@ -85,6 +86,19 @@ def _agent_errors[F: Callable[..., Any]](func: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
+Again = Annotated[bool, Field(description="Send a reply already given once more (only if it left your context).")]
+
+
+def _once(tool: str, store: DocumentStore, payload: str, again: bool) -> str | None:
+    """The notice to send instead of a reply already given, else None."""
+    return repeat.check(tool, store.meta()["fingerprint"], payload, again)
+
+
+def _once_dict(tool: str, store: DocumentStore, reply: dict[str, Any], again: bool) -> dict[str, Any]:
+    notice = _once(tool, store, json.dumps(reply, sort_keys=True, ensure_ascii=False), again)
+    return {"repeated": notice} if notice else reply
+
+
 def _open(path: str) -> tuple[Path, DocumentStore]:
     resolved = resolve_path(path)
     return resolved, DocumentStore.open(resolved)
@@ -92,12 +106,12 @@ def _open(path: str) -> tuple[Path, DocumentStore]:
 
 @mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
-def open_document(path: DocPath) -> dict[str, Any]:
+def open_document(path: DocPath, again: Again = False) -> dict[str, Any]:
     """Call first. Returns the title, format, page count, parts of a PDF bundle (cover, manuscript, responses) with
     page ranges, the outline with pages, numbered-item counts (figures, tables, equations, ...) and warnings such as
     pages without a text layer. The first call on a file reads it (seconds for a long PDF); later calls are instant."""
     resolved, store = _open(path)
-    return overview(store, resolved)
+    return _once_dict("open_document", store, overview(store, resolved), again)
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
@@ -114,6 +128,7 @@ def read_pages(
     notes: Annotated[
         bool, Field(description="Add the speaker notes of a slide deck under each slide; pass it again with a cursor.")
     ] = False,
+    again: Again = False,
 ) -> str:
     """Read whole pages in reading order (about 12,000 characters per call; a page is one slide for a Markdown deck).
     The first line gives the pages returned and the next cursor: pass it as cursor until it is none. Reference list
@@ -131,7 +146,7 @@ def read_pages(
     last = min(last, store.page_count)
     omission = "" if references else reading.REFERENCES_OMITTED
     text, _ = reading.read_pages(store, first, last, offset, scope, omission, notes)
-    return text
+    return _once("read_pages", store, text, again) or text
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
@@ -150,13 +165,15 @@ def read_section(
     cursor: Annotated[
         str | None, Field(max_length=20, description="next cursor of the previous reply of this section.")
     ] = None,
+    again: Again = False,
 ) -> str:
     """Read one section by its outline heading, up to the next heading of the same or higher level, about 12,000
     characters per call: a longer section ends with a next cursor, pass it as cursor to continue. If nothing
     matches, the error lists the headings."""
     _, store = _open(path)
     first, last = part_range(store, part)
-    return reading.read_section(store, heading, first, last, cursor)
+    text = reading.read_section(store, heading, first, last, cursor)
+    return _once("read_section", store, text, again) or text
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
@@ -173,12 +190,13 @@ def search_document(
     ],
     part: Part = "all",
     max_hits: Annotated[int, Field(ge=1, le=40, description="Maximum hits returned.")] = 15,
+    again: Again = False,
 ) -> dict[str, Any]:
     """Find where something is mentioned: the number of matching paragraphs and, per hit, page, section and
     snippet."""
     _, store = _open(path)
     first, last = part_range(store, part)
-    return reading.search(store, query, first, last, max_hits)
+    return _once_dict("search_document", store, reading.search(store, query, first, last, max_hits), again)
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
@@ -187,6 +205,7 @@ def list_assets(
     path: DocPath,
     kind: Annotated[AssetKind | None, Field(description="Only this kind; omit for all kinds but references.")] = None,
     part: Part = "all",
+    again: Again = False,
 ) -> dict[str, Any]:
     """List the numbered items: id, label, page, caption start and how many paragraphs cite it; never-cited ids
     under 'uncited'. Choose what to inspect with get_asset."""
@@ -204,7 +223,7 @@ def list_assets(
             "cited": item["cited"],
         }
         preview = " ".join((item["caption"] or item["content"]).split())
-        if preview:
+        if preview and item["content_format"] != UNREADABLE:
             entry["caption"] = preview[:CAPTION_PREVIEW]
         if item["confidence"] == "low":
             entry["region"] = "not located (caption only)"
@@ -220,7 +239,7 @@ def list_assets(
         reply["uncited"] = [a["id"] for a in shown if a["cited"] == 0]
     if not kind and any(a["kind"] == "reference" for a in everything):
         reply["hint"] = "References are listed with kind='reference'."
-    return reply
+    return _once_dict("list_assets", store, reply, again)
 
 
 def _figure_image(document: Path, found: dict[str, Any], detail: dict[str, Any], max_side: int) -> Image | None:
@@ -252,10 +271,11 @@ def get_asset(
     include_image: Annotated[
         bool, Field(description="Attach a cropped image of a PDF item, if images are enabled on this server.")
     ] = False,
+    again: Again = False,
 ) -> list[Any]:
-    """Inspect one numbered item: caption and content as text (table cells as Markdown, equations as linear text and
-    MathML or TeX, algorithm lines, listings, theorem-like statements with their proof, reference entry), how it was
-    located, and the sentences citing it."""
+    """Inspect one numbered item: caption and content as text (table cells as Markdown, equations as linear text
+    or TeX, algorithm lines, listings, theorem-like statements with their proof, reference entry), how it was
+    located, and the sentences citing it. An equation whose text misses symbols comes as an image."""
     resolved, store = _open(path)
     found = store.asset(asset)
     if found is None:
@@ -288,6 +308,13 @@ def get_asset(
         detail["frame"] = frame
     image: Image | None = None
     images = crops.settings()
+    if detail["format"] == "text+mathml":  # the MathML repeats the linear text
+        detail["content"] = detail["content"].rsplit("\n", 1)[0]
+        detail["format"] = "text"
+    if detail["format"] == UNREADABLE:
+        detail["content"] = ""
+        detail["note"] = f"The text of this item misses symbols. Read the image, or render page {found['page']}."
+        include_image = True
     if not include_image:
         detail["image"] = "not requested"
     elif not images["enabled"]:
@@ -300,7 +327,11 @@ def get_asset(
         bbox = (found["x0"], found["y0"], found["x1"], found["y1"])
         image = Image(data=crops.crop_png(resolved, found["page"], bbox, int(images["max_side"])), format="png")
         detail["image"] = "attached"
-    text = TextContent(type="text", text=json.dumps(detail, ensure_ascii=False))
+    payload = json.dumps(detail, ensure_ascii=False)
+    notice = _once("get_asset", store, payload, again)
+    if notice:
+        return [TextContent(type="text", text=notice)]
+    text = TextContent(type="text", text=payload)
     return [text, image] if image is not None else [text]
 
 

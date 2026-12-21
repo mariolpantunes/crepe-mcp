@@ -63,6 +63,7 @@ from crepe_mcp.reader.indexes import (
     Paragraph,
     Section,
 )
+from crepe_mcp.reader.unicode_repair import open_pdf
 
 Rect = tuple[float, float, float, float]
 
@@ -70,6 +71,7 @@ FIGURE_TABLE_RE = re.compile(
     rf"^(?P<kind>figure|fig|table|tab)\.?\s*(?P<number>{LABEL_NUMBER}){LABEL_END}", re.IGNORECASE
 )
 BLOCK_RE = re.compile(r"^(?P<kind>algorithm|listing)\s+(?P<number>\d+)\b", re.IGNORECASE)
+UNREADABLE = "unreadable"  # content format of an equation whose text misses symbols
 EQUATION_NUMBER_RE = re.compile(r"^\((?P<number>\d{1,3})\)$")
 REFERENCE_RE = re.compile(r"^\[(?P<number>\d{1,4})\]")
 STATEMENT_BUDGET = 3000  # characters of a statement and its proof (reply budget)
@@ -718,6 +720,21 @@ def _table_text(
     return "\n".join(_rows(inside, row)), "text", "rows"
 
 
+def _drawn_glyphs(drawings: list[dict[str, Any]], block: tuple[float, float, float, float], line_height: float) -> bool:
+    """True when symbols inside the block are painted as shapes (stretched brackets): small filled paths with curves.
+    Fraction bars and rules are straight, so they do not count."""
+    for drawing in drawings:
+        rect = drawing["rect"]
+        if (
+            drawing.get("fill") is not None
+            and any(item[0] == "c" for item in drawing["items"])
+            and rect.width < rect.height <= 4 * line_height
+            and _centre_inside((rect.x0, rect.y0, rect.x1, rect.y1), block)
+        ):
+            return True
+    return False
+
+
 def _display_block(number: Line, band: list[Line], body: list[Line], numbers: list[Line], metrics: Metrics) -> Rect:
     """The display equation around a numbered row: the row plus adjacent lines within a line height that are set
     apart from prose (indented from the column's usual left edge, or in smaller type: limits, scripts, fraction
@@ -968,7 +985,7 @@ def build_assets(
     geometry: dict[int, _Geometry] = {}
     text_blocks = _text_blocks(pages)
     last_page = max(page.number for page in pages)
-    doc = fitz.open(str(pdf_path))
+    doc = open_pdf(pdf_path)
     drawings_cache: dict[int, list[dict[str, Any]]] = {}
 
     def drawings_of(number: int) -> list[dict[str, Any]]:
@@ -1151,6 +1168,8 @@ def build_assets(
             if not content:
                 inside = [ln for ln in body if ln is not line and _centre_inside((ln.x0, ln.y0, ln.x1, ln.y1), block)]
                 content, content_format, confidence = "\n".join(_rows(inside, tolerance)), "text", "low"
+            if content and ("\ufffd" in content or _drawn_glyphs(drawings_of(page.number), block, metrics.line_height)):
+                content_format = UNREADABLE  # the text misses symbols: the reader is given the page image instead
             number = _number(match.group("number"))
             add(
                 Asset(

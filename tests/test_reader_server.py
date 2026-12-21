@@ -106,7 +106,7 @@ class TestPdf(ReaderTestCase):
 
     def test_open_document_accepts_a_file_url(self):
         info = data("open_document", path=Path(self.pdf).as_uri())
-        self.assertEqual(info["format"], data("open_document", path=self.pdf)["format"])
+        self.assertEqual(info["format"], data("open_document", path=self.pdf, again=True)["format"])
 
     def test_open_document_reports_parts_and_outline(self):
         info = data("open_document", path=self.pdf)
