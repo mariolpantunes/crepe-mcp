@@ -619,12 +619,12 @@ class TestT09SubServerExports(unittest.TestCase):
     def test_subserver_instances_have_correct_tool_counts(self):
         import asyncio
 
-        from crepe_mcp.server_diagrams import mcp as diag_mcp
-        from crepe_mcp.server_documents import mcp as docs_mcp
-        from crepe_mcp.server_presentations import mcp as pres_mcp
-        from crepe_mcp.server_reader import mcp as reader_mcp
-        from crepe_mcp.server_research import mcp as res_mcp
-        from crepe_mcp.server_spreadsheets import mcp as xl_mcp
+        from crepe_mcp.server_diagrams import ops as diag_mcp
+        from crepe_mcp.server_documents import ops as docs_mcp
+        from crepe_mcp.server_presentations import ops as pres_mcp
+        from crepe_mcp.server_reader import ops as reader_mcp
+        from crepe_mcp.server_research import ops as res_mcp
+        from crepe_mcp.server_spreadsheets import ops as xl_mcp
 
         self.assertEqual(len(asyncio.run(pres_mcp.list_tools())), 15)
         self.assertEqual(len(asyncio.run(docs_mcp.list_tools())), 12)

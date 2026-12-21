@@ -1,22 +1,15 @@
-"""CREPE — Reader sub-server (Group G, 9 tools).
+"""CREPE — Reader sub-server: load, read, unload.
 
-Deterministic decomposition and analysis of existing documents: PDF, and DOCX, ODT, RTF, EPUB, HTML, LaTeX,
-reStructuredText, Markdown, Org, Jupyter, PPTX, XLSX, CSV through pandoc. No LLM is involved: a file is read
-once into a store of pages, sections, paragraphs and numbered items, and the tools return small pieces of it.
+The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
+served.
 
-Can be run as a standalone MCP server:
-    venv/bin/crepe-reader
-
-Tools
------
-Group G (9):
-  open_document, read_pages, read_section, search_document, list_assets, get_asset,
-  list_changes, render_page_image, document_to_markdown
+Run as a standalone MCP server with venv/bin/crepe-reader.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Callable
 from functools import wraps
@@ -37,23 +30,17 @@ from crepe_mcp.reader.markdown_export import export_markdown
 from crepe_mcp.reader.overview import is_deck, overview, part_range
 from crepe_mcp.reader.page_image import ImageFormat, check_output_path, render_page
 from crepe_mcp.reader.review_marks import read_marks, summary
-from crepe_mcp.reader.store import DocumentStore
+from crepe_mcp.reader.store import DocumentStore, forget
 from crepe_mcp.runner import run_server
 
 READER_INSTRUCTIONS = """\
 CREPE Reader Engine Guidelines:
 1. Every tool takes 'path', the absolute path (or file:// URL) of a local document; web URLs are not read.
-   Page numbers are the document's own (PDF pages;
-   for formats without pages, logical pages of about 3,500 characters).
-2. Call open_document first: title, parts, outline with pages, numbered-item counts.
-3. read_pages reads whole pages in order (about 12,000 characters per call): continue with the next cursor until it
-   is none. read_section reads one section by its heading; search_document finds where a term is mentioned.
-4. list_assets lists numbered figures, tables, equations, algorithms, listings and references; get_asset returns one
-   as text (tables as Markdown, equations as TeX) with the sentences citing it.
-5. list_changes lists the tracked changes and comments of a DOCX (the text tools show the accepted view).
-6. render_page_image shows a page of a PDF, DOCX, ODT, RTF or PPTX as an image (png or jpeg);
-   document_to_markdown writes the whole document to a .md file.
-"""
+2. load(path) first: title, outline with pages, ids of the numbered items, warnings.
+3. read(path, ...) takes several targets at once: pages='4-8', sections=[...], items=['equation:3', 'table:II'],
+   queries=[...], images=['page:5']. Ask for everything you need in one call; follow 'next' with cursor.
+4. Do not ask twice for the same thing: it is already in your context.
+5. unload(path) when you are done with a confidential document."""
 
 # Reply budgets, not layout heuristics.
 MENTION_ITEMS = 12
@@ -61,6 +48,8 @@ MENTION_CONTEXT = 100
 CAPTION_PREVIEW = 140
 
 mcp = FastMCP("crepe-reader", instructions=READER_INSTRUCTIONS)
+# The single operations behind the tools; not served. Tests call them directly.
+ops = FastMCP("crepe-reader-ops")
 
 DocPath = Annotated[
     str,
@@ -68,7 +57,7 @@ DocPath = Annotated[
 ]
 Part = Annotated[
     Literal["all", "manuscript", "responses", "cover"],
-    Field(description="Pages to use: all (default), or a part listed by open_document (manuscript, responses, cover)."),
+    Field(description="Pages to use: all (default), or a part listed by load (manuscript, responses, cover)."),
 ]
 AssetKind = Literal["figure", "table", "equation", "algorithm", "listing", "statement", "diagram", "reference"]
 
@@ -104,7 +93,7 @@ def _open(path: str) -> tuple[Path, DocumentStore]:
     return resolved, DocumentStore.open(resolved)
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@ops.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
 def open_document(path: DocPath, again: Again = False) -> dict[str, Any]:
     """Call first. Returns the title, format, page count, parts of a PDF bundle (cover, manuscript, responses) with
@@ -114,7 +103,7 @@ def open_document(path: DocPath, again: Again = False) -> dict[str, Any]:
     return _once_dict("open_document", store, overview(store, resolved), again)
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@ops.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
 def read_pages(
     path: DocPath,
@@ -149,7 +138,7 @@ def read_pages(
     return _once("read_pages", store, text, again) or text
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@ops.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
 def read_section(
     path: DocPath,
@@ -176,7 +165,7 @@ def read_section(
     return _once("read_section", store, text, again) or text
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@ops.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
 def search_document(
     path: DocPath,
@@ -199,7 +188,7 @@ def search_document(
     return _once_dict("search_document", store, reading.search(store, query, first, last, max_hits), again)
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@ops.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
 def list_assets(
     path: DocPath,
@@ -273,7 +262,7 @@ def _equation_reply(detail: dict[str, Any], page: int) -> None:
     detail["note"] = f"{note} The image may include neighbouring equations.".strip()
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@ops.tool(annotations={"readOnlyHint": True})
 @_agent_errors
 def get_asset(
     path: DocPath,
@@ -281,7 +270,7 @@ def get_asset(
         str,
         Field(
             pattern=r"^[a-z]+:[A-Za-z0-9.-]+$",
-            description="Item id from list_assets, e.g. 'figure:3', 'table:II', 'reference:12', 'table:1-2'.",
+            description="Item id from load, e.g. 'figure:3', 'table:II', 'reference:12', 'table:1-2'.",
         ),
     ],
     include_image: Annotated[
@@ -295,7 +284,7 @@ def get_asset(
     resolved, store = _open(path)
     found = store.asset(asset)
     if found is None:
-        raise ReaderError(f"No item {asset!r} in this document. Call list_assets for valid ids.")
+        raise ReaderError(f"No item {asset!r} in this document. load(path) lists the valid ids.")
     mentions = found["mentions"]
     paragraphs: dict[int, str] = {}
     for page_no in sorted({m["page"] for m in mentions[:MENTION_ITEMS]}):
@@ -347,7 +336,7 @@ def get_asset(
     return [text, image] if image is not None else [text]
 
 
-@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@ops.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
 @_agent_errors
 def list_changes(
     path: DocPath,
@@ -365,7 +354,7 @@ def list_changes(
     return summary(read_marks(resolved), kind, max_items)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@ops.tool(annotations={"readOnlyHint": True})
 @_agent_errors
 def render_page_image(
     path: DocPath,
@@ -374,7 +363,7 @@ def render_page_image(
         Field(
             ge=1,
             description="Page number: a PDF page; for DOCX, ODT, RTF and PPTX the page (slide) as LibreOffice "
-            "lays it out, which is not the logical page of read_pages.",
+            "lays it out, which is not the logical page of the text.",
         ),
     ],
     dpi: Annotated[int, Field(ge=36, le=300, description="Resolution; 100 is readable and small.")] = 100,
@@ -398,7 +387,7 @@ def render_page_image(
     return [TextContent(type="text", text=json.dumps(saved))]
 
 
-@mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
+@ops.tool(annotations={"destructiveHint": True, "idempotentHint": True})
 @_agent_errors
 def document_to_markdown(
     path: DocPath,
@@ -416,6 +405,159 @@ def document_to_markdown(
     if not target.is_absolute():
         raise ReaderError("output_path must be an absolute path")
     return export_markdown(store, resolved, target, part, overwrite)
+
+
+# --- the served tools ---
+
+READ_TOTAL = 24_000  # characters of one reply; each text target is itself cut at about 12,000
+MAX_IMAGES = 4
+KINDS = ("figure", "table", "equation", "algorithm", "listing", "statement", "diagram", "reference")
+
+
+@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": True})
+@_agent_errors
+def load(path: DocPath, again: Again = False) -> dict[str, Any]:
+    """Call first. Title, format, page count, parts of a PDF bundle, outline with pages, the ids of the numbered
+    items (figure:1, table:II, equation:3, ...), tracked changes of a DOCX and warnings about unreadable content.
+    Then use read."""
+    resolved, store = _open(path)
+    reply = overview(store, resolved)
+    items: dict[str, list[str]] = {}
+    for asset in store.assets():
+        if asset["kind"] != "reference":
+            items.setdefault(asset["kind"], []).append(f"{asset['id'].split(':', 1)[1]} p{asset['page']}")
+    reply["items"] = {kind: list(dict.fromkeys(found)) for kind, found in sorted(items.items())}
+    reply.pop("uncited_items", None)
+    if resolved.suffix.lower() == ".docx":
+        reply["tracked_changes"] = summary(read_marks(resolved), "all", 1)["counts"]
+    return _once_dict("load", store, reply, again)
+
+
+def _page_range(pages: str) -> tuple[int, int | None]:
+    found = re.fullmatch(r"\s*(\d{1,5})\s*(?:-\s*(\d{1,5})?)?\s*", pages)
+    if not found:
+        raise ReaderError(f"pages {pages[:20]!r} is not a page or range: use '3', '4-8', '9-' or '2,5-7'.")
+    first = int(found.group(1))
+    if "-" not in pages:
+        return first, first
+    return first, int(found.group(2)) if found.group(2) else None
+
+
+def _json(reply: Any) -> str:
+    return reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
+
+
+@mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
+@_agent_errors
+def read(
+    path: DocPath,
+    pages: Annotated[str | None, Field(max_length=20, description="Pages, e.g. '3', '4-8', '9-' or '2,5-7'.")] = None,
+    sections: Annotated[list[str] | None, Field(description="Outline headings, e.g. ['Method', '4.2'].")] = None,
+    items: Annotated[
+        list[str] | None,
+        Field(description="Item ids ('equation:3', 'table:II') or a kind ('reference') to list all of that kind."),
+    ] = None,
+    queries: Annotated[list[str] | None, Field(description="Terms to search for.")] = None,
+    images: Annotated[
+        list[str] | None, Field(description="Show as images: 'page:5' or an item id such as 'figure:2'.")
+    ] = None,
+    changes: Annotated[bool, Field(description="Tracked changes and comments of a DOCX.")] = False,
+    part: Part = "all",
+    cursor: Annotated[str | None, Field(max_length=20, description="'next' of an earlier read.")] = None,
+    references: Annotated[bool, Field(description="Keep the reference list in page text.")] = False,
+    notes: Annotated[bool, Field(description="Add the speaker notes of a slide deck.")] = False,
+    save_to: Annotated[
+        str | None,
+        Field(max_length=1024, description="Save instead of reply: .md (whole document) or .png/.jpg (one image)."),
+    ] = None,
+    again: Again = False,
+) -> list[Any]:
+    """Read a document. Ask for several things in one call: pages, sections, items, queries and images are answered
+    together. With no target, everything from page 1 (follow 'next'). A PDF equation comes as text and image."""
+    if save_to:
+        if save_to.lower().endswith(".md"):
+            return [TextContent(type="text", text=_json(document_to_markdown(path, save_to, part, again)))]
+        if not images or len(images) != 1 or not images[0].startswith("page:"):
+            raise ReaderError("save_to with .png or .jpg needs images=['page:<n>'] only.")
+        kind = "jpeg" if save_to.lower().endswith((".jpg", ".jpeg")) else "png"
+        return render_page_image(path, _page_number(images[0]), format=kind, output_path=save_to)
+
+    blocks: list[Any] = []
+    failed: list[str] = []
+    skipped: list[str] = []
+    done = 0
+    used = 0
+
+    def add(target: str, produce: Callable[[], list[Any]]) -> None:
+        nonlocal used, done
+        if used >= READ_TOTAL:
+            skipped.append(target)
+            return
+        try:
+            found = produce()
+        except (ToolError, ReaderError, ValueError) as error:
+            failed.append(f"{target}: {error}")
+            return
+        done += 1
+        blocks.append(TextContent(type="text", text=f"### {target}"))
+        for block in found:
+            used += len(block.text) if isinstance(block, TextContent) else 0
+            blocks.append(block)
+
+    def text(reply: Any) -> list[Any]:
+        return [TextContent(type="text", text=_json(reply))]
+
+    nothing = not (sections or items or queries or images or changes)
+    if pages or nothing or (cursor and not sections):
+        for span in [s.strip() for s in pages.split(",") if s.strip()] if pages else [None]:
+            add(
+                f"pages {span or cursor or 'all'}",
+                lambda s=span: text(
+                    read_pages(path, *(_page_range(s) if s else (None, None)), part, cursor, references, notes, again)
+                ),
+            )
+    for heading in sections or []:
+        resume = cursor if len(sections or []) == 1 else None
+        add(f"section {heading}", lambda h=heading, c=resume: text(read_section(path, h, part, c, again)))
+    for item in items or []:
+        if item in KINDS:
+            add(f"{item} list", lambda k=item: text(list_assets(path, k, part, again)))
+        else:
+            add(item, lambda i=item: get_asset(path, i, False, again))
+    for query in queries or []:
+        add(f"search {query}", lambda q=query: text(search_document(path, q, part, 15, again)))
+    for number, target in enumerate(images or []):
+        if number >= MAX_IMAGES:
+            skipped.append(f"image {target}")
+        elif target.startswith("page:"):
+            add(f"image {target}", lambda t=target: render_page_image(path, _page_number(t)))
+        else:
+            add(f"image {target}", lambda i=target: get_asset(path, i, True, again))
+    if changes:
+        add("changes", lambda: text(list_changes(path)))
+    if failed and not done:
+        raise ToolError(" | ".join(failed))
+    for line in failed:
+        blocks.append(TextContent(type="text", text=f"ERROR {line}"))
+    if skipped:
+        blocks.append(TextContent(type="text", text=f"Not sent (reply full), ask again for: {', '.join(skipped)}"))
+    return blocks
+
+
+def _page_number(target: str) -> int:
+    number = target.removeprefix("page:")
+    if not number.isdigit():
+        raise ReaderError(f"{target!r}: a page image is 'page:<number>'.")
+    return int(number)
+
+
+@mcp.tool(annotations={"destructiveHint": True, "idempotentHint": True})
+@_agent_errors
+def unload(path: DocPath) -> dict[str, Any]:
+    """Forget a document when done: deletes the text extracted from it and the memory of what was already sent."""
+    fingerprint = forget(resolve_path(path))
+    repeat.forget(fingerprint)
+    return {"unloaded": Path(path).name}
 
 
 def main() -> None:

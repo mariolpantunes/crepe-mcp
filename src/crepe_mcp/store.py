@@ -153,7 +153,7 @@ def _check_expected_count(presentation: Presentation, expected_slide_count: int 
         raise ValueError(
             f"expected_slide_count={expected_slide_count} but the presentation "
             f"actually has {actual} slide(s) now -- a concurrent call already "
-            "changed it. Call get_presentation to see the current state, then retry."
+            "changed it. Read it again to see the current state, then retry."
         )
 
 

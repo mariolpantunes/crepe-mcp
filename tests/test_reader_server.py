@@ -20,7 +20,7 @@ from pdf_fixtures import IsolatedTestCase, build_fixture
 
 from crepe_mcp.exporter import find_libreoffice
 from crepe_mcp.reader.store import close_all
-from crepe_mcp.server_reader import mcp
+from crepe_mcp.server_reader import ops as mcp
 
 SAMPLE = """\
 ---
@@ -362,7 +362,7 @@ class TestPandocFormats(ReaderTestCase):
     def test_unsupported_formats_have_no_page_image(self):
         with self.assertRaises(ToolError) as caught:
             call("render_page_image", path=str(self.files["md"]), page=1)
-        self.assertIn("document_to_markdown", str(caught.exception))
+        self.assertIn("save_to", str(caught.exception))
 
     def test_office_pages_need_libreoffice(self):
         with mock.patch("crepe_mcp.reader.page_image.find_libreoffice", return_value=None):
@@ -460,7 +460,7 @@ class TestStdio(ReaderTestCase):
 
         async def run():
             async with Client(transport) as client:
-                return await client.call_tool("open_document", {"path": str(pdf)})
+                return await client.call_tool("load", {"path": str(pdf)})
 
         self.assertEqual(asyncio.run(run()).data["pages"], 17)
 

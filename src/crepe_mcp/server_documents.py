@@ -1,44 +1,39 @@
-"""CREPE — Documents sub-server (Group D + lint_document, 12 tools).
+"""CREPE — Documents sub-server: build, compile, documents.
 
-A4 report/article/paper builder. Manages in-memory document state and compiles
-to PDF (via Pandoc/lualatex) or Word DOCX.
+The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
+served.
 
-Can be run as a standalone MCP server:
-    venv/bin/crepe-documents
-
-Tools
------
-Group D (11):
-  create_document, get_document, set_chapter, set_section, delete_chapter,
-  update_document_metadata, export_document_source, list_documents,
-  compile_document, render_document_as_pngs, cleanup_document
-
-Group F (1):
-  lint_document
+Run as a standalone MCP server with venv/bin/crepe-documents.
 """
 
 from __future__ import annotations
 
 import os
+from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict, Field
 
 from crepe_mcp import doc_compiler as _doc_compiler
 from crepe_mcp import doc_exporter as _doc_exporter
 from crepe_mcp import doc_store as _doc_store
 from crepe_mcp import linter as _linter
+from crepe_mcp.flow import apply_edits, confirmed, done, need
 from crepe_mcp.runner import run_server
 
 DOCUMENT_INSTRUCTIONS = """\
 CREPE Documents Engine Guidelines:
-1. Document content (intro in set_chapter, content in set_section) must be strictly Pandoc Markdown.
-2. Structure: Chapters are level 1 headings (#), Sections are level 2 (##), Subsections are level 3 (###).
-3. Do NOT use raw LaTeX environments (\\begin{center}, \\includegraphics, etc.). Use Markdown figures and tables.
-4. Images must use absolute paths: ![caption](/absolute/path/to/image.png).
-5. Always call lint_document() before compile_document() to verify syntax and image paths.
+1. build(edits=[...]) without document_id creates a document; pass the returned id to add to it. Send all
+   chapters and sections in one call.
+2. Content is Pandoc Markdown only: no raw LaTeX environments; images as ![caption](/absolute/path.png).
+3. compile(document_id, output_path=...) checks the content, then writes PDF or DOCX; previews=true renders pages.
+4. documents() lists; documents(document_id) shows the outline.
 """
 
 mcp = FastMCP("crepe-documents", instructions=DOCUMENT_INSTRUCTIONS)
+# The single operations behind the tools; not served. Tests call them directly.
+ops = FastMCP("crepe-documents-ops")
 
 
 @mcp.resource("document://{document_id}/source")
@@ -67,15 +62,13 @@ def technical_report_prompt(
     return (
         f"You are writing a technical report titled '{title}' on the topic '{topic}' with {chapter_count} chapters.\n\n"
         "Instructions:\n"
-        "1. Create the document using create_document(title=...).\n"
-        "2. Add chapters with set_chapter() and detailed subsections with set_section().\n"
-        "3. Format text using Pandoc Markdown, GFM tables, math equations ($$...$$), and figures.\n"
-        "4. Validate content with lint_document().\n"
-        "5. Compile with compile_document(output_format='pdf') and render PNGs with render_document_as_pngs()."
+        "1. Create the document with one build() call: meta and edits for every chapter and section.\n"
+        "2. Format text with Pandoc Markdown, pipe tables, equations ($$...$$) and figures.\n"
+        "3. Write it with compile(document_id, output_path=..., previews=true); fix what it reports with build()."
     )
 
 
-@mcp.tool
+@ops.tool
 def create_document(
     title: str = "Untitled Document",
     subtitle: str = "",
@@ -106,7 +99,7 @@ def create_document(
     return {"document_id": doc.id, "metadata": vars(doc.metadata)}
 
 
-@mcp.tool
+@ops.tool
 def get_document(document_id: str) -> dict:
     """Get metadata, chapter/section hierarchy, and artifact paths of a document."""
     try:
@@ -137,7 +130,7 @@ def get_document(document_id: str) -> dict:
     }
 
 
-@mcp.tool
+@ops.tool
 def set_chapter(
     document_id: str,
     chapter_index: int,
@@ -168,7 +161,7 @@ def set_chapter(
     return res
 
 
-@mcp.tool
+@ops.tool
 def set_section(
     document_id: str,
     chapter_index: int,
@@ -204,7 +197,7 @@ def set_section(
     return res
 
 
-@mcp.tool
+@ops.tool
 def delete_chapter(document_id: str, chapter_index: int) -> dict:
     """Remove a chapter and its sections from an A4 document."""
     try:
@@ -222,7 +215,7 @@ def delete_chapter(document_id: str, chapter_index: int) -> dict:
     }
 
 
-@mcp.tool
+@ops.tool
 def update_document_metadata(
     document_id: str,
     title: str | None = None,
@@ -260,7 +253,7 @@ def update_document_metadata(
     return {"success": True, "document_id": document_id, "metadata": vars(meta)}
 
 
-@mcp.tool
+@ops.tool
 def export_document_source(document_id: str, output_path: str | None = None) -> dict:
     """Export the assembled document Markdown source string."""
     try:
@@ -283,7 +276,7 @@ def export_document_source(document_id: str, output_path: str | None = None) -> 
     return res
 
 
-@mcp.tool
+@ops.tool
 def list_documents() -> dict:
     """List every document currently in memory."""
     docs = []
@@ -300,7 +293,7 @@ def list_documents() -> dict:
     return {"documents": docs}
 
 
-@mcp.tool
+@ops.tool
 def compile_document(
     document_id: str,
     output_path: str,
@@ -342,7 +335,7 @@ def compile_document(
     }
 
 
-@mcp.tool
+@ops.tool
 def render_document_as_pngs(
     document_id: str,
     output_format: str,
@@ -364,7 +357,7 @@ def render_document_as_pngs(
         return {
             "success": False,
             "error": (
-                f"No compiled '{output_format}' artifact found for {document_id!r}. Call compile_document first."
+                f"No compiled '{output_format}' artifact found for {document_id!r}. Compile it in that format first."
             ),
         }
 
@@ -387,7 +380,7 @@ def render_document_as_pngs(
     }
 
 
-@mcp.tool
+@ops.tool
 def cleanup_document(document_id: str) -> dict:
     """Purge document state and remove workdir from disk."""
     try:
@@ -397,7 +390,7 @@ def cleanup_document(document_id: str) -> dict:
     return {"success": True, "document_id": document_id}
 
 
-@mcp.tool
+@ops.tool
 def lint_document(
     document_id: str,
     chapter_index: int | None = None,
@@ -418,6 +411,117 @@ def lint_document(
     result["document_id"] = document_id
     result["chapter_count"] = len(doc.chapters)
     return result
+
+
+# --- the served tools ---
+
+
+class Meta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = None
+    subtitle: str | None = None
+    author: str | None = None
+    institute: str | None = None
+    date: str | None = None
+    abstract: str | None = None
+    paper_size: str | None = None
+    margin: str | None = None
+    font_size: str | None = None
+    toc: bool | None = None
+    number_sections: bool | None = None
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chapter: int = Field(description="Chapter index, from 0; the next free index appends.")
+    section: int | None = Field(None, description="Section index inside the chapter; omit to edit the chapter itself.")
+    title: str | None = None
+    content: str | None = Field(None, description="Pandoc Markdown: chapter introduction or section text.")
+    level: int = 2
+    delete: bool = Field(False, description="Delete the chapter.")
+
+
+def _check_edit(number: int, edit: Edit) -> None:
+    if edit.delete and edit.section is not None:
+        raise ToolError(f"Edit {number}: only chapters can be deleted, omit section.")
+    if not edit.delete and edit.title is None:
+        raise ToolError(f"Edit {number}: title is required.")
+    if edit.section is not None and edit.content is None:
+        raise ToolError(f"Edit {number}: a section needs content.")
+
+
+@mcp.tool
+def build(
+    document_id: Annotated[str | None, Field(description="Omit to create a document.")] = None,
+    meta: Annotated[Meta | None, Field(description="Title, author and layout.")] = None,
+    edits: Annotated[list[Edit] | None, Field(description="Chapters and sections, in order.")] = None,
+) -> dict[str, Any]:
+    """Create or change a document: metadata, chapters and sections, all in one call."""
+    for number, edit in enumerate(edits or []):
+        _check_edit(number, edit)
+    given = meta.model_dump(exclude_none=True) if meta else {}
+    key: str = document_id or create_document(**given)["document_id"]
+    if document_id is not None and given:
+        done(update_document_metadata(key, **given))
+
+    def apply(edit: Edit) -> dict[str, Any]:
+        if edit.delete:
+            return delete_chapter(key, edit.chapter)
+        if edit.section is None:
+            return set_chapter(key, edit.chapter, edit.title or "", edit.content or "")
+        return set_section(key, edit.chapter, edit.section, edit.title or "", edit.content or "", edit.level)
+
+    results = apply_edits(edits or [], apply)
+    reply: dict[str, Any] = {"document_id": key, "applied": len(results)}
+    reply["chapters"] = done(get_document(key))["chapters"]
+    warnings = [w for result in results for w in result.get("warnings", [])]
+    if warnings:
+        reply["warnings"] = warnings
+    reply["next"] = "compile(document_id, output_path=...)"
+    return reply
+
+
+@mcp.tool(name="compile")
+def compile_tool(
+    document_id: str,
+    output_path: Annotated[str | None, Field(description="Absolute file to write; omit to only check.")] = None,
+    format: Literal["pdf", "docx"] = "pdf",
+    previews: Annotated[bool, Field(description="Also render the pages as PNG files.")] = False,
+    reference_doc: str | None = None,
+) -> dict[str, Any]:
+    """Check a document and write it as PDF or DOCX. Content problems stop the build and are listed."""
+    report = done(lint_document(document_id))
+    if not report.get("valid", True):
+        raise ToolError(f"Not compiled, fix these with build first: {report.get('issues')}")
+    if output_path is None:
+        return {"valid": True, "compiled": False}
+    reply = done(compile_document(document_id, output_path, format, reference_doc))
+    if previews:
+        reply["previews"] = done(render_document_as_pngs(document_id, format))["png_files"]
+    return reply
+
+
+@mcp.tool
+def documents(
+    document_id: str | None = None,
+    action: Annotated[
+        Literal["list", "show", "export", "delete"] | None,
+        Field(description="Default: list without an id, show with one. export = Markdown source."),
+    ] = None,
+    output_path: Annotated[str | None, Field(description="For export: absolute .md file.")] = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """List, inspect, export or delete documents."""
+    action = action or ("show" if document_id else "list")
+    if action == "list":
+        return list_documents()
+    found: str = need(document_id, f"{action} needs document_id; documents() lists them.")
+    if action == "show":
+        return done(get_document(found))
+    if action == "export":
+        return done(export_document_source(found, output_path))
+    confirmed(confirm, f"document {found}")
+    return done(cleanup_document(found))
 
 
 def main() -> None:

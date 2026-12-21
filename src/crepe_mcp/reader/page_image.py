@@ -108,7 +108,7 @@ def render_page(source: Path, page: int, dpi: int, fmt: ImageFormat) -> tuple[by
         raise ReaderError(
             f"Pages can be shown for PDF, {', '.join(OFFICE_SUFFIXES)} and figure (PNG, JPEG, SVG) files, "
             f"not {suffix}. "
-            "Use document_to_markdown to get the content, or save the document as PDF."
+            "Use read(save_to='<file>.md') to get the content, or save the document as PDF."
         )
     with pymupdf.open(str(pdf)) as doc:
         count = len(doc)

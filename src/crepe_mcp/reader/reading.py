@@ -9,7 +9,7 @@ from crepe_mcp.reader.common import ReaderError, page_span
 from crepe_mcp.reader.store import DocumentStore
 
 READ_BUDGET = 12_000  # characters per reply
-REFERENCES_OMITTED = "[reference list entries omitted: list_assets(kind='reference') lists them]"
+REFERENCES_OMITTED = "[reference list entries omitted: read(items=['reference']) lists them]"
 CURSOR_RE = re.compile(r"^p?(\d{1,5})(?:@(\d{1,7}))?$")
 SECTION_CURSOR_RE = re.compile(r"^s(\d{1,6})(?:@(\d{1,8}))?$")
 SECTION_NUMBER_RE = re.compile(r"^\s*(?:[IVX]+|[A-Z]|\d+(?:\.\d+)*)[.)]?(?:\s+(?=\S)|\s*$)", re.IGNORECASE)
@@ -30,7 +30,7 @@ def parse_section_cursor(cursor: str) -> tuple[int, int]:
     match = SECTION_CURSOR_RE.match(cursor.strip())
     if not match:
         raise ReaderError(
-            f"Cursor {cursor[:40]!r} is not valid: pass the 'next' value of the previous read_section reply unchanged."
+            f"Cursor {cursor[:40]!r} is not valid: pass the 'next' value of the previous read reply unchanged."
         )
     return int(match.group(1)), int(match.group(2) or 0)
 
@@ -88,7 +88,7 @@ def read_pages(
         read_last = number
     status = f"Pages {page_span(first, read_last)}{f' ({scope})' if scope else ''}. next: "
     status += f"{next_cursor}" if next_cursor else "none (range complete)"
-    footer = f"\n\n[continue with read_pages cursor='{next_cursor}']" if next_cursor else ""
+    footer = f"\n\n[continue with read cursor='{next_cursor}']" if next_cursor else ""
     return f"{status}\n\n" + "\n\n".join(chunks) + footer, returned
 
 
@@ -115,7 +115,7 @@ def read_section(store: DocumentStore, heading: str, first: int, last: int, curs
     if match is None:
         labels = [section_label(s) for s in sections][:40]
         raise ReaderError(
-            f"No heading matches {heading[:80]!r}. Headings: {labels}. Pass one of them, or use search_document."
+            f"No heading matches {heading[:80]!r}. Headings: {labels}. Pass one, or use read(queries=[...])."
         )
     paragraphs = [p for p in store.section_paragraphs(match["id"]) if p["page"] <= last and p["kind"] != "notes"]
     if store.meta().get("format"):  # text flows keep the sub-headings of a section as Markdown headings
@@ -153,7 +153,7 @@ def read_section(store: DocumentStore, heading: str, first: int, last: int, curs
         end_page = paragraph["last_page"]
     span = page_span(first_page, end_page)
     status = f"Section {section_label(match)} (level {match['level']}, page{'s' if '-' in span else ''} {span}). "
-    status += f"next: {next_cursor}, continue with read_section cursor='{next_cursor}'" if next_cursor else "next: none"
+    status += f"next: {next_cursor}, continue with read cursor='{next_cursor}'" if next_cursor else "next: none"
     return f"{status}\n\n" + "\n\n".join(parts)
 
 
@@ -170,7 +170,7 @@ def search(store: DocumentStore, query: str, first: int, last: int, max_hits: in
         reply["hint"] = "No match. Words match from their start ('Fig' finds 'Figure'); try a shorter or other term."
         damaged = [p["page"] for p in store.pages(first, last) if "\ufffd" in p["text"]]
         if damaged:
-            reply["hint"] += f" Pages {damaged} hold unreadable symbols: look at them with render_page_image."
+            reply["hint"] += f" Pages {damaged} hold unreadable symbols: look at them with read(images=['page:<n>'])."
     elif total > len(hits):
         reply["hint"] = f"Showing the first {len(hits)} of {total} hits; refine the query or raise max_hits."
     return reply

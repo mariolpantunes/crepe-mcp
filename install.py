@@ -78,10 +78,9 @@ SUB_SERVERS = [
         "display": "CREPE Presentations",
         "enabled": False,
         "description": (
-            "Author and compile slide decks. Create and edit presentations in Pandoc Markdown, "
-            "lint them, compile to Beamer PDF or PowerPoint (.pptx), and render slides to PNG "
-            "for visual review. ENABLE THIS when the user asks for a presentation, slide deck, "
-            "talk, seminar, defence, or .pptx/Beamer output."
+            "Slide decks in Pandoc Markdown, compiled to Beamer PDF or PowerPoint with PNG previews. Tools: build "
+            "(create or edit all slides in one call), compile, presentations. ENABLE THIS when the user asks for a "
+            "presentation, slide deck, talk, seminar, defence, or .pptx/Beamer output."
         ),
     },
     {
@@ -90,10 +89,9 @@ SUB_SERVERS = [
         "display": "CREPE Documents",
         "enabled": False,
         "description": (
-            "Author and compile A4 documents. Create and edit reports, papers, and theses as "
-            "chapters/sections in Pandoc Markdown, lint them, compile to PDF or Word (.docx), "
-            "and render pages to PNG. ENABLE THIS when the user asks for a report, paper, "
-            "article, deliverable, thesis, or .docx/PDF document."
+            "A4 reports, papers and theses in Pandoc Markdown, compiled to PDF or Word (.docx). Tools: build (create "
+            "or edit chapters and sections in one call), compile, documents. ENABLE THIS when the user asks for a "
+            "report, paper, article, deliverable, thesis, or .docx/PDF document."
         ),
     },
     {
@@ -102,12 +100,9 @@ SUB_SERVERS = [
         "display": "CREPE Research",
         "enabled": True,
         "description": (
-            "Academic and web research. Search peer-reviewed papers on Semantic Scholar "
-            "(academic_search), scholarly works with venue, DOI and citations on OpenAlex "
-            "(openalex_search), preprints on arXiv (arxiv_search), run live web searches "
-            "via Tavily (web_search), look up and read Wikipedia articles, and extract the "
-            "full readable text of any URL (fetch_webpage). Use for citations, literature "
-            "review, fact-checking, and gathering current sources."
+            "Academic and web research. Tools: search (Semantic Scholar, OpenAlex and arXiv at once, optionally "
+            "Tavily web and Wikipedia, several queries per call) and fetch (the text of web pages and Wikipedia "
+            "articles). Use for citations, literature review, fact-checking and current sources."
         ),
     },
     {
@@ -116,9 +111,9 @@ SUB_SERVERS = [
         "display": "CREPE Spreadsheets",
         "enabled": False,
         "description": (
-            "Create, inspect, and update styled Excel workbooks (.xlsx), including converting "
-            "Markdown tables to Excel and writing cells/formulas. ENABLE THIS when the user "
-            "asks for a spreadsheet, Excel file, workbook, or .xlsx output."
+            "Excel workbooks (.xlsx). Tools: build (create, edit cells and formulas, or convert a Markdown table) "
+            "and spreadsheets (inspect or list). ENABLE THIS when the user asks for a spreadsheet, Excel file, "
+            "workbook, or .xlsx output."
         ),
     },
     {
@@ -127,11 +122,10 @@ SUB_SERVERS = [
         "display": "CREPE Reader",
         "enabled": False,
         "description": (
-            "Read and analyse existing documents without an LLM: PDF, DOCX, ODT, EPUB, HTML, LaTeX, "
-            "Markdown, PPTX, XLSX. Returns the outline, pages, sections, search hits and numbered "
-            "figures, tables and equations as text, renders PDF pages to PNG, and converts a document to "
-            "Markdown. ENABLE THIS when the user gives you a file to read, summarise, review, cite from "
-            "or reuse in a deck or report."
+            "Read existing documents without an LLM: PDF, DOCX, ODT, EPUB, HTML, LaTeX, Markdown, PPTX, XLSX. "
+            "Tools: load (outline and item ids), read (pages, sections, figures, tables, equations, searches and page "
+            "images, several per call), unload. ENABLE THIS when the user gives you a file to read, summarise, "
+            "review, cite from or reuse."
         ),
     },
     {
@@ -140,9 +134,8 @@ SUB_SERVERS = [
         "display": "CREPE Diagrams",
         "enabled": False,
         "description": (
-            "Validate and export draw.io / diagrams.net diagrams to PNG, SVG, or PDF, and "
-            "inspect their page structure. ENABLE THIS when the user asks to work with "
-            ".drawio diagrams or export a diagram to an image."
+            "draw.io / diagrams.net figures. Tools: build (create or edit cells), compile (export to PNG, SVG or "
+            "PDF), diagrams (inspect or list). ENABLE THIS when the user asks for a diagram or a .drawio file."
         ),
     },
 ]

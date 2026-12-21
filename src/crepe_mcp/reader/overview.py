@@ -110,11 +110,11 @@ def overview(store: DocumentStore, path: Path) -> dict[str, Any]:
     if damaged:
         warnings.append(
             f"pages {damaged} hold symbols that cannot be read as text; do not search for them: "
-            "look at those pages with render_page_image"
+            "look at those pages with read(images=['page:<n>'])"
         )
     hidden = list(dict.fromkeys(a["id"] for a in assets if a["content_format"] == "unreadable"))
     if hidden:
-        warnings.append(f"{', '.join(hidden)}: no usable text; read the image get_asset returns")
+        warnings.append(f"{', '.join(hidden)}: no usable text; read(items=[...]) returns their images")
     if warnings:
         reply["warnings"] = warnings
     return reply

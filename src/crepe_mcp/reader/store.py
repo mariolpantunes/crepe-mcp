@@ -489,6 +489,18 @@ class DocumentStore:
             self.con.close()
 
 
+def forget(path: Path) -> str:
+    """Close and delete the store of a document; returns its content fingerprint."""
+    digest = fingerprint(path)
+    folder = scratch_base() / "store" / digest[:16]
+    with _LOCK:
+        cached = _OPEN.pop(str(folder / "paper.sqlite"), None)
+        if cached is not None:
+            cached.close()
+        shutil.rmtree(folder, ignore_errors=True)
+    return digest
+
+
 def close_all() -> None:
     """Close every open store (tests and shutdown)."""
     with _LOCK:

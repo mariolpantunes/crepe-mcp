@@ -55,7 +55,7 @@ def _local_path(text: str) -> str:
         raise ReaderError(
             "crepe-reader reads local files only, not web URLs. Download the file first (for example "
             f"`curl -L -o /tmp/doc.pdf URL`) and pass its absolute path; for the text of an HTML page use "
-            f"crepe-research fetch_webpage. Got {text[:120]!r}."
+            f"crepe-research fetch. Got {text[:120]!r}."
         )
     return text
 
@@ -64,7 +64,7 @@ def resolve_path(path: str, extra: tuple[str, ...] = ()) -> Path:
     """The document named by the agent: an absolute path (or file:// URL) to a supported, readable file.
 
     When CREPE_READER_ROOTS lists folders (separated like PATH), the file must be inside one of them. `extra` adds
-    file suffixes that are accepted besides the document formats (figure files for render_page_image).
+    file suffixes that are accepted besides the document formats (figure files shown as images).
     """
     given = Path(_local_path(path.strip())).expanduser()
     if not given.is_absolute():

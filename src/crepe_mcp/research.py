@@ -423,12 +423,12 @@ async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
     scheme = urllib.parse.urlsplit(url).scheme.lower()
     if scheme not in ("http", "https"):
         hint = (
-            "This is a local file: do not use fetch_webpage. Call the crepe-reader tool open_document with the "
-            "absolute path of the file (PDF, DOCX, Markdown, ...), then read_section, search_document or read_pages."
+            "This is a local file: do not use fetch. Call the crepe-reader tool load with the "
+            "absolute path of the file (PDF, DOCX, Markdown, ...), then read."
             if scheme == "file" or not scheme
             else f"Unsupported URL scheme {scheme!r}."
         )
-        return {"content": "", "error": f"{hint} fetch_webpage reads only http:// and https:// web pages."}
+        return {"content": "", "error": f"{hint} fetch reads only http:// and https:// web pages."}
 
     browser = await _acquire_browser()
     if browser is not None:

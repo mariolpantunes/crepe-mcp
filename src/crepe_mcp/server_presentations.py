@@ -1,21 +1,9 @@
-"""CREPE — Presentations sub-server (Group A + lint_presentation, 15 tools).
+"""CREPE — Presentations sub-server: build, compile, presentations.
 
-Stateful slide deck builder. Manages in-memory presentation state with a fair
-ticket lock per presentation and compiles to Beamer PDF or PowerPoint PPTX.
+The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
+served.
 
-Can be run as a standalone MCP server:
-    venv/bin/crepe-presentations
-
-Tools
------
-Group A (14):
-  create_presentation, get_presentation, get_slide, set_slide, delete_slide,
-  move_slide, duplicate_presentation, update_presentation_metadata,
-  list_presentations, export_presentation_source, import_presentation_source,
-  compile_presentation, render_slides_as_pngs, cleanup_presentation
-
-Group F (1):
-  lint_presentation
+Run as a standalone MCP server with venv/bin/crepe-presentations.
 
 Environment variables (all CREPE_ prefixed):
   CREPE_LIBREOFFICE_PATH — path to soffice/libreoffice (for PPTX → PNG rendering)
@@ -24,12 +12,16 @@ Environment variables (all CREPE_ prefixed):
 from __future__ import annotations
 
 import os
+from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict, Field
 
 from crepe_mcp import linter as _linter
 from crepe_mcp.compiler import CompileError, compile_to_pdf, compile_to_pptx
 from crepe_mcp.exporter import render_pdf_to_pngs, render_pptx_to_pngs
+from crepe_mcp.flow import apply_edits, confirmed, done, need
 from crepe_mcp.renderer import build_config_yaml, build_slides_markdown, parse_slides_markdown
 from crepe_mcp.runner import run_server
 from crepe_mcp.store import (
@@ -69,14 +61,16 @@ from crepe_mcp.store import (
 
 PRESENTATION_INSTRUCTIONS = """\
 CREPE Presentations Engine Guidelines:
-1. All slide content must be strictly Pandoc Markdown (--slide-level=2).
-2. Two-column layouts must use Pandoc fenced divs (:::: {.columns} ::: {.column width="50%"} ... ::: ::::).
-3. Do NOT use raw LaTeX environments like \\begin{columns}, \\begin{center}, or \\includegraphics.
-4. Images must use standard Markdown with absolute paths: ![caption](/absolute/path/to/image.png).
-5. Always call lint_presentation() before compile_presentation() to ensure syntax correctness.
+1. build(slides=[{op:'add', title, content}, ...]) without presentation_id creates a deck. Send all slides in one call.
+2. Content is Pandoc Markdown (--slide-level=2); columns use fenced divs (:::: {.columns}); no raw LaTeX;
+   images as ![caption](/absolute/path.png). A section divider has content '# Section Title' only.
+3. compile(presentation_id, output_path=...) checks the slides, then writes PDF or PPTX; previews=true renders them.
+4. presentations() lists; presentations(presentation_id) shows the slide titles, slides=[0] their content.
 """
 
 mcp = FastMCP("crepe-presentations", instructions=PRESENTATION_INSTRUCTIONS)
+# The single operations behind the tools; not served. Tests call them directly.
+ops = FastMCP("crepe-presentations-ops")
 
 
 @mcp.resource("presentation://{presentation_id}/source")
@@ -105,15 +99,13 @@ def academic_presentation_prompt(
     return (
         f"You are creating a {slide_count}-slide academic presentation about '{topic}' for a {audience} audience.\n\n"
         "Instructions:\n"
-        "1. Start by calling create_presentation() with appropriate metadata.\n"
-        "2. Add slides with set_slide() using Pandoc Markdown, clear titles, bullets, and equations ($...$).\n"
-        "3. Use two-column layouts (:::: {.columns} ... ::::) for comparing methods or showing text with figures.\n"
-        "4. Always call lint_presentation() to verify syntax before compiling.\n"
-        "5. Compile to PDF with compile_presentation(output_format='pdf') and verify with render_slides_as_pngs()."
+        "1. Create the deck with one build() call: meta and all the slides (Pandoc Markdown, equations as $...$).\n"
+        "2. Use two-column layouts (:::: {.columns} ... ::::) to compare methods or show text beside a figure.\n"
+        "3. Write it with compile(presentation_id, output_path=..., previews=true); fix what it reports with build()."
     )
 
 
-@mcp.tool
+@ops.tool
 def create_presentation(
     title: str,
     subtitle: str = "",
@@ -134,7 +126,7 @@ def create_presentation(
     return {"presentation_id": pres.id, "metadata": vars(pres.metadata)}
 
 
-@mcp.tool
+@ops.tool
 def get_presentation(presentation_id: str) -> dict:
     """Return a presentation's metadata, ordered slide list (index, id,
     title, 200-char content preview), and which compiled artifacts exist."""
@@ -164,7 +156,7 @@ def get_presentation(presentation_id: str) -> dict:
     }
 
 
-@mcp.tool
+@ops.tool
 def get_slide(presentation_id: str, slide_index: int) -> dict:
     """Return the full content of a single slide by its zero-based index."""
     try:
@@ -183,7 +175,7 @@ def get_slide(presentation_id: str, slide_index: int) -> dict:
     }
 
 
-@mcp.tool
+@ops.tool
 def set_slide(
     presentation_id: str,
     index: int,
@@ -246,7 +238,7 @@ def set_slide(
     return res
 
 
-@mcp.tool
+@ops.tool
 def delete_slide(
     presentation_id: str,
     index: int,
@@ -273,7 +265,7 @@ def delete_slide(
     }
 
 
-@mcp.tool
+@ops.tool
 def move_slide(
     presentation_id: str,
     from_index: int,
@@ -299,7 +291,7 @@ def move_slide(
     }
 
 
-@mcp.tool
+@ops.tool
 def duplicate_presentation(
     presentation_id: str,
     title_suffix: str = " (Copy)",
@@ -319,7 +311,7 @@ def duplicate_presentation(
     }
 
 
-@mcp.tool
+@ops.tool
 def update_presentation_metadata(
     presentation_id: str,
     title: str | None = None,
@@ -350,7 +342,7 @@ def update_presentation_metadata(
     }
 
 
-@mcp.tool
+@ops.tool
 def list_presentations() -> dict:
     """List every presentation currently held in memory."""
     presentations = []
@@ -367,7 +359,7 @@ def list_presentations() -> dict:
     return {"presentations": presentations}
 
 
-@mcp.tool
+@ops.tool
 def export_presentation_source(
     presentation_id: str,
     output_dir: str | None = None,
@@ -412,7 +404,7 @@ def export_presentation_source(
     return result
 
 
-@mcp.tool
+@ops.tool
 def import_presentation_source(
     presentation_id: str,
     markdown: str | None = None,
@@ -457,7 +449,7 @@ def import_presentation_source(
     }
 
 
-@mcp.tool
+@ops.tool
 def compile_presentation(
     presentation_id: str,
     output_path: str,
@@ -509,7 +501,7 @@ def compile_presentation(
     }
 
 
-@mcp.tool
+@ops.tool
 def render_slides_as_pngs(
     presentation_id: str,
     output_format: str,
@@ -530,10 +522,7 @@ def render_slides_as_pngs(
     if not artifact_path:
         return {
             "success": False,
-            "error": (
-                f"No '{output_format}' artifact found for {presentation_id!r}. "
-                f"Call compile_presentation(output_format='{output_format}') first."
-            ),
+            "error": (f"No '{output_format}' artifact found for {presentation_id!r}. Compile it in that format first."),
         }
     if not os.path.isfile(artifact_path):
         return {"success": False, "error": f"Artifact missing on disk: {artifact_path!r}"}
@@ -564,7 +553,7 @@ def render_slides_as_pngs(
     }
 
 
-@mcp.tool
+@ops.tool
 def cleanup_presentation(presentation_id: str) -> dict:
     """Delete a presentation's in-memory state and on-disk scratch dir."""
     try:
@@ -574,7 +563,7 @@ def cleanup_presentation(presentation_id: str) -> dict:
     return {"success": True, "presentation_id": presentation_id}
 
 
-@mcp.tool
+@ops.tool
 def lint_presentation(
     presentation_id: str,
     slide_index: int | None = None,
@@ -595,6 +584,127 @@ def lint_presentation(
     result["presentation_id"] = presentation_id
     result["slide_count"] = len(pres.slides)
     return result
+
+
+# --- the served tools ---
+
+
+class Meta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = None
+    subtitle: str | None = None
+    author: str | None = None
+    institute: str | None = None
+    date: str | None = None
+
+
+class SlideEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: Literal["add", "set", "delete", "move"] = "add"
+    index: int | None = Field(None, description="Slide index from 0; omit with add to append.")
+    title: str | None = None
+    content: str | None = Field(None, description="Pandoc Markdown of the slide.")
+    to: int | None = Field(None, description="New index, for move.")
+
+
+def _check_slide(number: int, edit: SlideEdit) -> None:
+    missing = {
+        "add": [n for n in ("title", "content") if getattr(edit, n) is None],
+        "set": [n for n in ("index", "title", "content") if getattr(edit, n) is None],
+        "delete": [] if edit.index is not None else ["index"],
+        "move": [n for n in ("index", "to") if getattr(edit, n) is None],
+    }[edit.op]
+    if missing:
+        raise ToolError(f"Edit {number} ({edit.op}) needs {', '.join(missing)}.")
+
+
+@mcp.tool
+def build(
+    presentation_id: Annotated[str | None, Field(description="Omit to create a presentation.")] = None,
+    meta: Annotated[Meta | None, Field(description="Title and authors.")] = None,
+    slides: Annotated[list[SlideEdit] | None, Field(description="Slide changes, in order.")] = None,
+    markdown: Annotated[str | None, Field(description="Replace all slides with this Markdown source.")] = None,
+    source_path: Annotated[str | None, Field(description="Replace all slides with this Markdown file.")] = None,
+) -> dict[str, Any]:
+    """Create or change a presentation: metadata and any number of slides in one call."""
+    if slides and (markdown is not None or source_path is not None):
+        raise ToolError("Pass either slides or markdown/source_path.")
+    for number, edit in enumerate(slides or []):
+        _check_slide(number, edit)
+    given = meta.model_dump(exclude_none=True) if meta else {}
+    key: str = presentation_id or create_presentation(**{"title": "Untitled", **given})["presentation_id"]
+    if presentation_id is not None and given:
+        done(update_presentation_metadata(key, **given))
+    if markdown is not None or source_path is not None:
+        done(import_presentation_source(key, markdown, source_path))
+
+    def apply(edit: SlideEdit) -> dict[str, Any]:
+        index = edit.index if edit.index is not None else 1_000_000
+        if edit.op == "delete":
+            return delete_slide(key, index)
+        if edit.op == "move":
+            return move_slide(key, index, edit.to or 0)
+        return set_slide(key, index, edit.title or "", edit.content or "", insert=edit.op == "add")
+
+    results = apply_edits(slides or [], apply)
+    shown = done(get_presentation(key))
+    reply: dict[str, Any] = {"presentation_id": key, "applied": len(results), "slides": shown["slides"]}
+    warnings = [w for result in results for w in result.get("warnings", [])]
+    if warnings:
+        reply["warnings"] = warnings
+    reply["next"] = "compile(presentation_id, output_path=...)"
+    return reply
+
+
+@mcp.tool(name="compile")
+def compile_tool(
+    presentation_id: str,
+    output_path: Annotated[str | None, Field(description="Absolute file to write; omit to only check.")] = None,
+    format: Literal["pdf", "pptx"] = "pdf",
+    previews: Annotated[bool, Field(description="Also render the slides as PNG files.")] = False,
+    theme: str = "moloch",
+    highlight_style: str = "tango",
+    reference_doc: str | None = None,
+) -> dict[str, Any]:
+    """Check a presentation and write it as PDF or PPTX. Content problems stop the build and are listed."""
+    report = done(lint_presentation(presentation_id))
+    if not report.get("valid", True):
+        raise ToolError(f"Not compiled, fix these with build first: {report.get('issues')}")
+    if output_path is None:
+        return {"valid": True, "compiled": False}
+    reply = done(compile_presentation(presentation_id, output_path, format, theme, highlight_style, reference_doc))
+    if previews:
+        reply["previews"] = done(render_slides_as_pngs(presentation_id, format))["png_files"]
+    return reply
+
+
+@mcp.tool
+def presentations(
+    presentation_id: str | None = None,
+    action: Annotated[
+        Literal["list", "show", "export", "duplicate", "delete"] | None,
+        Field(description="Default: list without an id, show with one. export = Markdown source and config."),
+    ] = None,
+    slides: Annotated[list[int] | None, Field(description="For show: also return these slides in full.")] = None,
+    output_dir: Annotated[str | None, Field(description="For export: absolute folder.")] = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """List, inspect, export, duplicate or delete presentations."""
+    action = action or ("show" if presentation_id else "list")
+    if action == "list":
+        return list_presentations()
+    found: str = need(presentation_id, f"{action} needs presentation_id; presentations() lists them.")
+    if action == "show":
+        reply = done(get_presentation(found))
+        if slides:
+            reply["content"] = [done(get_slide(found, index)) for index in slides]
+        return reply
+    if action == "export":
+        return done(export_presentation_source(found, output_dir))
+    if action == "duplicate":
+        return done(duplicate_presentation(found))
+    confirmed(confirm, f"presentation {found}")
+    return done(cleanup_presentation(found))
 
 
 def main() -> None:

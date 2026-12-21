@@ -84,12 +84,12 @@
   "images": {
     "enabled": {
       "value": true,
-      "description": "Attach an image of a numbered item (a crop of a PDF item, a figure file of a deck) when get_asset asks for one. Turn off for an agent that drops images (Goose did for custom providers, aaif-goose/goose#11998)."
+      "description": "Attach an image of a numbered item (a crop of a PDF item, a figure file of a deck) when read asks for one. Turn off for an agent that drops images (Goose did for custom providers, aaif-goose/goose#11998)."
     },
     "budget": {
       "value": 4,
       "unit": "images per paper",
-      "description": "Most images attached during one review of a paper; a new get_paper_overview restores the budget."
+      "description": "Most images attached during one review of a paper."
     },
     "max_side": {
       "value": 1280,
@@ -101,7 +101,7 @@
     "asset_budget": {
       "value": 6,
       "unit": "numbered items per paper",
-      "description": "Most items get_asset returns in full during one review of a paper; asking again for an item already returned, or for more items, gets a one-line reply. A new get_paper_overview restores the budget."
+      "description": "Most items read returns in full during one review of a paper; asking again for an item already returned, or for more items, gets a one-line reply. A new load restores the budget."
     }
   }
 }

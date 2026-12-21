@@ -116,7 +116,7 @@ class TestOpenAlexTool(unittest.TestCase):
     def test_tool_is_registered(self):
         import asyncio
 
-        from crepe_mcp.server_research import mcp
+        from crepe_mcp.server_research import ops as mcp
 
         names = {t.name for t in asyncio.run(mcp.list_tools())}
         self.assertIn("openalex_search", names)

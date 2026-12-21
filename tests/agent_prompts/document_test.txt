@@ -7,8 +7,7 @@ Read the crepe skill (SKILL.md and the reference it points to for the task) firs
      - Section 0 (level 2): "Alignment" — 1 paragraph
      - Section 1 (level 2): "Misuse" — 1 paragraph
    - Chapter 2: "Conclusion" with intro text (1-2 sentences)
-3. Call lint_document() — fix any issues before proceeding
-4. Compile to PDF at /tmp/ai_safety_test.pdf
-5. Render as PNGs and report the page count
+3. Compile to PDF at /tmp/ai_safety_test.pdf with previews, fixing any issue it reports
+4. Report the page count
 
 Rules: do NOT use \includegraphics or any raw LaTeX environment.

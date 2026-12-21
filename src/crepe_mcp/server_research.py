@@ -1,45 +1,45 @@
-"""CREPE — Research sub-server (Group B, 7 tools).
+"""CREPE — Research sub-server: search, fetch.
 
-Research and web utilities: Semantic Scholar, OpenAlex, arXiv, Tavily web search,
-Wikipedia, and Playwright-powered full-page fetching.
+The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
+served.
 
-Can be run as a standalone MCP server:
-    venv/bin/crepe-research
-
-Tools
------
-Group B (7):
-  academic_search, openalex_search, arxiv_search, web_search, wikipedia_search, wikipedia_read,
-  fetch_webpage
+Run as a standalone MCP server with venv/bin/crepe-research.
 
 Environment variables (all CREPE_ prefixed):
-  CREPE_TAVILY_API_KEY            — Tavily API key for web_search
+  CREPE_TAVILY_API_KEY            — Tavily API key for the web source of search
   CREPE_SEMANTIC_SCHOLAR_API_KEY  — optional; avoids 429 rate limits
   CREPE_OPENALEX_API_KEY          — optional; own daily budget instead of the one shared per IP
-  CREPE_HEADLESS_BROWSER_PATH     — Chromium path for fetch_webpage
+  CREPE_HEADLESS_BROWSER_PATH     — Chromium path for fetch
 """
 
 from __future__ import annotations
 
+import re
+from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
+from typing import Annotated, Any, Literal
+
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from pydantic import Field
 
 from crepe_mcp import research
 from crepe_mcp.runner import run_server
 
 RESEARCH_INSTRUCTIONS = """\
 CREPE Research Engine Guidelines:
-1. Use academic_search (Semantic Scholar), openalex_search (venue, year, DOI, citations) or arxiv_search for
-   peer-reviewed papers and preprints.
-2. Use web_search for current web data and news (requires CREPE_TAVILY_API_KEY).
-3. Use wikipedia_search followed by wikipedia_read to extract background knowledge.
-4. Use fetch_webpage to extract full article text from http(s) web pages (HTML). It cannot read PDFs or local files:
-   local files, file:// URLs and downloaded PDFs are read with the crepe-reader tools (open_document).
+1. search(queries=[...]) asks Semantic Scholar, OpenAlex and arXiv together and merges duplicates; add
+   sources 'web' (needs CREPE_TAVILY_API_KEY) or 'wikipedia' for background. Send all queries in one call.
+2. fetch(targets=[...]) reads web pages (http URLs) and Wikipedia articles ('wikipedia:Title').
+3. PDFs and local files are read with crepe-reader (load, then read).
 """
 
 mcp = FastMCP("crepe-research", instructions=RESEARCH_INSTRUCTIONS, lifespan=research.browser_lifespan)
+# The single operations behind the tools; not served. Tests call them directly.
+ops = FastMCP("crepe-research-ops")
 
 
-@mcp.tool
+@ops.tool
 def academic_search(query: str, limit: int = 5) -> dict:
     """Search Semantic Scholar for academic papers. No API key required.
 
@@ -49,7 +49,7 @@ def academic_search(query: str, limit: int = 5) -> dict:
     return research.academic_search(query, limit=limit)
 
 
-@mcp.tool
+@ops.tool
 def openalex_search(query: str, limit: int = 5) -> dict:
     """Search OpenAlex for scholarly works. No API key required (optional CREPE_OPENALEX_API_KEY).
 
@@ -59,7 +59,7 @@ def openalex_search(query: str, limit: int = 5) -> dict:
     return research.openalex_search(query, limit=limit)
 
 
-@mcp.tool
+@ops.tool
 def arxiv_search(query: str, limit: int = 5) -> dict:
     """Search arXiv for preprints (AI, CS, Physics, Math). No API key required.
 
@@ -68,7 +68,7 @@ def arxiv_search(query: str, limit: int = 5) -> dict:
     return research.arxiv_search(query, limit=limit)
 
 
-@mcp.tool
+@ops.tool
 def web_search(query: str, max_results: int = 5) -> dict:
     """Search the web via the Tavily API.
 
@@ -79,7 +79,7 @@ def web_search(query: str, max_results: int = 5) -> dict:
     return research.web_search(query, max_results=max_results)
 
 
-@mcp.tool
+@ops.tool
 def wikipedia_search(query: str, limit: int = 3) -> dict:
     """Search Wikipedia and return matching article titles, URLs, and excerpts.
 
@@ -88,7 +88,7 @@ def wikipedia_search(query: str, limit: int = 3) -> dict:
     return research.wikipedia_search(query, limit=limit)
 
 
-@mcp.tool
+@ops.tool
 def wikipedia_read(title: str, max_chars: int = 15000) -> dict:
     """Fetch the full plain-text body of a Wikipedia article.
 
@@ -98,7 +98,7 @@ def wikipedia_read(title: str, max_chars: int = 15000) -> dict:
     return research.wikipedia_read(title, max_chars=max_chars)
 
 
-@mcp.tool
+@ops.tool
 async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
     """Extract readable plain text from an http/https HTML web page. Not for local
     files or PDFs: those go to crepe-reader open_document. Uses the
@@ -106,6 +106,95 @@ async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
     when available, so JS-rendered pages are fully loaded. Falls back to
     urllib + HTML stripping with a warning when no browser is configured."""
     return await research.fetch_webpage(url, max_chars=max_chars)
+
+
+# --- the served tools ---
+
+Source = Literal["scholar", "openalex", "arxiv", "web", "wikipedia"]
+PAPER_SOURCES: tuple[Source, ...] = ("scholar", "openalex", "arxiv")
+MAX_RESULTS = 30
+
+
+def _run_source(source: Source, queries: list[str], limit: int) -> tuple[list[dict[str, Any]], list[str]]:
+    ask = {
+        "scholar": lambda q: academic_search(q, limit),
+        "openalex": lambda q: openalex_search(q, limit),
+        "arxiv": lambda q: arxiv_search(q, limit),
+        "web": lambda q: web_search(q, limit),
+        "wikipedia": lambda q: wikipedia_search(q, limit),
+    }[source]
+    found: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for query in queries:
+        reply = ask(query)
+        if reply.get("error") or reply.get("warning"):
+            problems.append(f"{source} '{query}': {reply.get('error') or reply.get('warning')}")
+        found += [{**item, "source": source} for item in reply.get("papers", reply.get("results", []))]
+    return found, problems
+
+
+def _merge(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per work: the same DOI, else the same title; missing fields are filled from the other sources."""
+    merged: dict[str, dict[str, Any]] = {}
+    by_title: dict[str, str] = {}
+    for item in found:
+        title = re.sub(r"\W+", "", str(item.get("title", "")).casefold())
+        doi = str(item.get("doi", "")).casefold().removeprefix("https://doi.org/")
+        key = by_title.get(title) or doi or title
+        if title:
+            by_title[title] = key
+        kept = merged.get(key)
+        if kept is None:
+            merged[key] = dict(item)
+            continue
+        for name, value in item.items():
+            if value and not kept.get(name):
+                kept[name] = value
+        if item["source"] not in kept["source"].split("+"):
+            kept["source"] += f"+{item['source']}"
+    return list(merged.values())
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+def search(
+    queries: Annotated[list[str], Field(min_length=1, max_length=5, description="One or more searches.")],
+    sources: Annotated[list[Source] | None, Field(description="Default: the three paper indexes.")] = None,
+    limit: Annotated[int, Field(ge=1, le=10, description="Results per query and source.")] = 5,
+) -> dict[str, Any]:
+    """Search papers (and, if asked, the web or Wikipedia) with several queries at once, duplicates merged."""
+    chosen = list(dict.fromkeys(sources or PAPER_SOURCES))
+    with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
+        answers = list(pool.map(lambda source: _run_source(source, queries, limit), chosen))
+    # one result of each source in turn, so that the cut does not drop a whole source
+    mixed = [item for row in zip_longest(*(found for found, _ in answers)) for item in row if item]
+    results = _merge(mixed)
+    problems = [p for _, found in answers for p in found]
+    if not results and problems:
+        raise ToolError(" | ".join(problems))
+    reply: dict[str, Any] = {"results": results[:MAX_RESULTS], "found": len(results)}
+    if problems:
+        reply["problems"] = problems
+    return reply
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+async def fetch(
+    targets: Annotated[
+        list[str], Field(min_length=1, max_length=5, description="http(s) URLs or 'wikipedia:<title>'.")
+    ],
+    max_chars: Annotated[int, Field(ge=500, le=30000, description="Most characters per target.")] = 10000,
+) -> dict[str, Any]:
+    """Read the text of web pages and Wikipedia articles."""
+    pages: list[dict[str, Any]] = []
+    for target in targets:
+        if target.startswith("wikipedia:"):
+            reply = wikipedia_read(target.removeprefix("wikipedia:").strip(), max_chars)
+        else:
+            reply = await fetch_webpage(target, max_chars)
+        pages.append({"target": target, **reply})
+    if all(p.get("error") for p in pages):
+        raise ToolError(" | ".join(f"{p['target']}: {p['error']}" for p in pages))
+    return {"pages": pages}
 
 
 def main() -> None:

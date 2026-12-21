@@ -1,17 +1,9 @@
-"""CREPE — Diagrams sub-server (Group C + lint_drawio, 3 tools).
+"""CREPE — Diagrams sub-server: build, compile, diagrams.
 
-draw.io diagram export and validation.
+The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
+served.
 
-Can be run as a standalone MCP server:
-    venv/bin/crepe-diagrams
-
-Tools
------
-Group C (2):
-  export_drawio, inspect_drawio
-
-Group F (1):
-  lint_drawio
+Run as a standalone MCP server with venv/bin/crepe-diagrams.
 
 Environment variables:
   CREPE_DRAWIO_PATH — path to draw.io executable (auto-detected if absent)
@@ -19,20 +11,30 @@ Environment variables:
 
 from __future__ import annotations
 
+import os
+from typing import Annotated, Any, Literal
+
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from pydantic import Field
 
 from crepe_mcp import drawio as _drawio
 from crepe_mcp import linter as _linter
+from crepe_mcp.drawio_edit import Cell, edit_cells, list_cells, write_checked
+from crepe_mcp.flow import done
 from crepe_mcp.runner import run_server
 
 DIAGRAMS_INSTRUCTIONS = """\
 CREPE Diagrams Engine Guidelines:
-1. Valid .drawio XML must include base root cells (<mxCell id="0"/> and <mxCell id="1" parent="0"/>).
-2. Call inspect_drawio() or lint_drawio() to validate XML structure and retrieve page names before export.
-3. Use export_drawio() to rasterize diagrams to PNG (transparent=True recommended for clean slide embedding) or SVG.
+1. build(path, xml=...) writes a new .drawio file; it needs the base cells <mxCell id="0"/> and
+   <mxCell id="1" parent="0"/>. build(path, cells=[...]) adds, changes or deletes single cells.
+2. compile(path, output_path) checks the file and exports PNG, SVG, PDF or JPG.
+3. diagrams(path) shows pages, cells and problems; a folder path lists its .drawio files.
 """
 
 mcp = FastMCP("crepe-diagrams", instructions=DIAGRAMS_INSTRUCTIONS)
+# The single operations behind the tools; not served. Tests call them directly.
+ops = FastMCP("crepe-diagrams-ops")
 
 
 @mcp.prompt("drawio_diagram")
@@ -47,12 +49,12 @@ def drawio_diagram_prompt(
         "1. Structure XML with <mxfile><diagram name='Page-1'><mxGraphModel>"
         "<root><mxCell id='0'/><mxCell id='1' parent='0'/>...\n"
         "2. Add nodes with clear labels, shapes, and connection edges.\n"
-        "3. Validate diagram with lint_drawio(input_path=...).\n"
-        "4. Export to PNG for slides using export_drawio(transparent=True, scale=2.0)."
+        "3. Write it with build(path, xml=...), which checks it first.\n"
+        "4. Export to PNG for slides with compile(path, output_path=..., transparent=true, scale=2.0)."
     )
 
 
-@mcp.tool
+@ops.tool
 def export_drawio(
     input_path: str,
     output_path: str,
@@ -89,7 +91,7 @@ def export_drawio(
     )
 
 
-@mcp.tool
+@ops.tool
 def inspect_drawio(input_path: str) -> dict:
     """Validate a .drawio file and return its pages.
 
@@ -101,7 +103,7 @@ def inspect_drawio(input_path: str) -> dict:
     return _drawio.inspect_drawio(input_path)
 
 
-@mcp.tool
+@ops.tool
 def lint_drawio(input_path: str) -> dict:
     """Validate a .drawio file structure without invoking draw.io. Call before export_drawio.
 
@@ -110,6 +112,65 @@ def lint_drawio(input_path: str) -> dict:
     """
     report = _linter.lint_drawio_file(input_path)
     return report.to_dict()
+
+
+# --- the served tools ---
+
+
+@mcp.tool
+def build(
+    path: Annotated[str, Field(description="Absolute .drawio file.")],
+    xml: Annotated[str | None, Field(description="Whole file, to create or replace it.")] = None,
+    cells: Annotated[list[Cell] | None, Field(description="Cells to add, change or delete.")] = None,
+    page: Annotated[int, Field(ge=1, description="Page the cells belong to.")] = 1,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Create a draw.io diagram from XML, or edit its cells. The file is checked before it is written."""
+    if (xml is None) == (cells is None):
+        raise ToolError("Pass exactly one of xml or cells.")
+    try:
+        if xml is not None:
+            if os.path.exists(path) and not overwrite:
+                raise ToolError(f"{path} exists: use cells to change it, or overwrite=true to replace it.")
+            return write_checked(path, xml)
+        return write_checked(path, edit_cells(path, cells or [], page))
+    except (ValueError, OSError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(name="compile")
+def compile_tool(
+    path: str,
+    output_path: Annotated[str, Field(description="Absolute file to write.")],
+    format: Literal["png", "svg", "pdf", "jpg", "html", "xml"] = "png",
+    page: int = 1,
+    all_pages: bool = False,
+    transparent: bool = True,
+    scale: float = 1.0,
+    border: int = 0,
+    embed_diagram: bool = False,
+) -> dict[str, Any]:
+    """Check a diagram and export it."""
+    report = lint_drawio(path)
+    if not report.get("valid", False):
+        raise ToolError(f"Not exported, fix these with build first: {report.get('issues')}")
+    return done(export_drawio(path, output_path, format, page, all_pages, transparent, scale, border, embed_diagram))
+
+
+@mcp.tool
+def diagrams(
+    path: Annotated[str, Field(description="Absolute .drawio file, or a folder to list.")],
+) -> dict[str, Any]:
+    """Inspect a diagram (pages, cells, problems) or list the diagrams of a folder."""
+    if os.path.isdir(path):
+        found = sorted(n for n in os.listdir(path) if n.endswith((".drawio", ".xml")))
+        return {"folder": path, "diagrams": found}
+    report = lint_drawio(path)
+    try:
+        report["cells"] = list_cells(path)
+    except (ValueError, OSError) as exc:
+        report["cells_error"] = str(exc)
+    return report
 
 
 def main() -> None:

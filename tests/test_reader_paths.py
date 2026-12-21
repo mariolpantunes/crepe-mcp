@@ -26,16 +26,16 @@ class TestReaderPaths(unittest.TestCase):
             resolve_path("file://example.org/x.pdf")
 
     def test_web_url_names_other_tools(self):
-        with self.assertRaisesRegex(ReaderError, "fetch_webpage"):
+        with self.assertRaisesRegex(ReaderError, "research fetch"):
             resolve_path("https://example.org/x.pdf")
 
     def test_fetch_webpage_points_file_to_reader(self):
         out = asyncio.run(research.fetch_webpage(self.file.as_uri()))
-        self.assertIn("open_document", out["error"])
+        self.assertIn("load", out["error"])
 
     def test_fetch_webpage_points_bare_path_to_reader(self):
         out = asyncio.run(research.fetch_webpage(str(self.file)))
-        self.assertIn("open_document", out["error"])
+        self.assertIn("load", out["error"])
 
 
 if __name__ == "__main__":

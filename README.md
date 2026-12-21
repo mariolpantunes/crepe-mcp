@@ -19,10 +19,10 @@ flowchart TD
     end
 
     subgraph FastMCPLayer["CREPE Modular FastMCP 3.X Layer"]
-        Pres["crepe-presentations<br/>(15 tools)"]
-        Docs["crepe-documents<br/>(12 tools)"]
-        Research["crepe-research<br/>(7 tools)"]
-        Sheets["crepe-spreadsheets<br/>(4 tools)"]
+        Pres["crepe-presentations<br/>(3 tools)"]
+        Docs["crepe-documents<br/>(3 tools)"]
+        Research["crepe-research<br/>(2 tools)"]
+        Sheets["crepe-spreadsheets<br/>(2 tools)"]
         Diagrams["crepe-diagrams<br/>(3 tools)"]
     end
 
@@ -119,54 +119,32 @@ pinned `>=3.0,<5`), CREPE provides high-reliability agentic pair-authoring:
 
 ---
 
-## Sub-Servers & Tools Overview (6 Servers, 48 Tools)
+## Sub-Servers & Tools Overview (6 Servers, 16 Tools)
 
-| Sub-server | Command Entry Point | Tools | Primary Domain |
-|:-----------|:--------------------|:-----:|:---------------|
-| **Presentations** | `venv/bin/crepe-presentations` | 15 | Slide deck authoring, Beamer/PPTX compilation, PNG rendering |
-| **Documents** | `venv/bin/crepe-documents` | 12 | A4 reports and papers, LaTeX/DOCX compilation, PNG rendering |
-| **Research** | `venv/bin/crepe-research` | 6 | Semantic Scholar, arXiv, Tavily web search, Wikipedia |
-| **Spreadsheets** | `venv/bin/crepe-spreadsheets` | 4 | Styled Excel workbooks (.xlsx), Markdown table conversion |
-| **Diagrams** | `venv/bin/crepe-diagrams` | 3 | Draw.io XML inspection, linting, and headless image export |
-| **Reader** | `venv/bin/crepe-reader` | 8 | Deterministic reading of PDF, DOCX, ODT, EPUB, HTML, LaTeX, Markdown, PPTX, XLSX: outline, pages, search, tables, equations |
+Each tool is one task, not one API method: a call takes everything the step needs (all slides, several items to read, several queries) and the reply says what to do next.
 
-### 1. Presentations (`crepe-presentations` — 15 tools)
-Stateful, incremental slide deck builder that compiles Pandoc Markdown into Beamer PDF presentations or PowerPoint files.
-- **Deck Lifecycle**: `create_presentation`, `duplicate_presentation`, `cleanup_presentation`, `list_presentations`, `get_presentation`.
-- **Slide Manipulation**: `set_slide` (append or insert at index), `get_slide`, `move_slide`, `delete_slide`, `update_presentation_metadata`.
-- **Source Synchronization**: `export_presentation_source`, `import_presentation_source` (round-trip markdown editing).
-- **Compilation & Verification**: `compile_presentation` (Beamer PDF / PPTX), `render_slides_as_pngs` (high-DPI PNG verification), `lint_presentation`.
+| Sub-server | Command Entry Point | Tools |
+|:-----------|:--------------------|:------|
+| **Presentations** | `venv/bin/crepe-presentations` | `build`, `compile`, `presentations` |
+| **Documents** | `venv/bin/crepe-documents` | `build`, `compile`, `documents` |
+| **Research** | `venv/bin/crepe-research` | `search`, `fetch` |
+| **Spreadsheets** | `venv/bin/crepe-spreadsheets` | `build`, `spreadsheets` |
+| **Diagrams** | `venv/bin/crepe-diagrams` | `build`, `compile`, `diagrams` |
+| **Reader** | `venv/bin/crepe-reader` | `load`, `read`, `unload` |
 
-### 2. Documents (`crepe-documents` — 12 tools)
-Hierarchical report and article authoring engine for structured academic documents.
-- **Document Management**: `create_document`, `get_document`, `list_documents`, `cleanup_document`, `update_document_metadata`.
-- **Section Structuring**: `set_chapter`, `set_section` (nested subsection support), `delete_chapter`.
-- **Compilation & Output**: `export_document_source`, `compile_document` (LuaLaTeX PDF / DOCX), `render_document_as_pngs`, `lint_document`.
+- `build` creates (without an id) or changes: slides (`add`, `set`, `delete`, `move`), chapters and sections, workbook sheets and cells, or draw.io XML and single cells. Input is checked before it is applied or written.
+- `compile` checks the content and stops on problems, then writes PDF, PPTX, DOCX or an image; `previews=true` renders the pages.
+- `presentations`, `documents`, `spreadsheets`, `diagrams` list and inspect; deleting needs `confirm=true`.
+- `search` asks Semantic Scholar, OpenAlex and arXiv at once (optionally Tavily web search and Wikipedia) and merges duplicates; a failing source is reported and the others still answer. `fetch` reads several pages or Wikipedia articles.
 
-### 3. Research & Web Discovery (`crepe-research` — 7 tools)
-Literature discovery and live web extraction with built-in rate limit handling.
-- **Academic Papers**: `academic_search` (queries Semantic Scholar API with citation counts and rate-limit backoff), `openalex_search` (queries OpenAlex for venue, year, DOI and citation counts; works without a key), `arxiv_search` (queries arXiv API for recent preprints).
-- **Encyclopedic Knowledge**: `wikipedia_search` (finds relevant topics), `wikipedia_read` (extracts clean text body).
-- **Web Retrieval**: `web_search` (Tavily search integration), `fetch_webpage` (extracts clean markdown with headless Chromium fallback).
+### Reader
 
-### 4. Spreadsheets (`crepe-spreadsheets` — 4 tools)
-Programmatic workbook creation with styling, number formatting, and table transformation.
-- **Workbook Builder**: `create_excel` (multi-sheet workbooks with column types, colors, and headers), `update_excel_sheet` (append rows or update cells).
-- **Inspection & Ingestion**: `inspect_excel` (reads sheets, dimensions, and previews), `markdown_table_to_excel` (converts markdown tables directly to styled `.xlsx`).
+Reads existing documents without any model, so an agent can work on a long file in small pieces. A file is read once into a store of pages, sections, paragraphs and numbered items (cached under the system temp folder, `CREPE_SCRATCH_BASE`).
 
-### 5. Diagrams (`crepe-diagrams` — 3 tools)
-Inspection, deep linting, and export for `.drawio` diagram files.
-- **Validation**: `inspect_drawio` (metadata and page structure), `lint_drawio` (validates cell hierarchy, decompresses XML, checks base IDs).
-- **Export**: `export_drawio` (headless rasterization to transparent high-DPI PNG, SVG, or PDF).
-
-### 6. Reader (`crepe-reader` — 9 tools)
-Reads existing documents without any model, so an agent can work on a long file in small pieces. A file is read once into a store of pages, sections, paragraphs and numbered items (cached under the system temp folder, `CREPE_SCRATCH_BASE`); each tool returns a piece of it. The first read of a long PDF takes seconds; pages with tables are analysed in worker processes, and later calls are instant.
-- **Orientation**: `open_document` (title, parts of a PDF bundle, outline with pages, counts of figures, tables, equations).
-- **Reading**: `read_pages` (about 12,000 characters per call, with a continuation cursor), `read_section` (by outline heading, with a cursor for long sections), `search_document`.
-- **Numbered items**: `list_assets` and `get_asset` return figures, tables (as Markdown), equations (text and TeX), algorithms, listings and references, with the sentences that cite them.
-- **Review marks**: `list_changes` lists the tracked insertions, deletions and comments of a DOCX (author, date, text, the text a comment is attached to, section); the other tools show its accepted view.
-- **Output**: `render_page_image` (a page of a PDF, DOCX, ODT, RTF or PPTX as a PNG or JPEG; Office files need LibreOffice) and `document_to_markdown` (the whole document as an editable `.md`).
-- **Formats**: PDF through PyMuPDF (layout rules relative to each document's own type sizes); DOCX, ODT, RTF, EPUB, HTML, LaTeX, reStructuredText, Markdown, Org, Jupyter, PPTX, XLSX and CSV through pandoc's AST. Formats without pages are cut into logical pages of about 3,500 characters; a Markdown slide deck is read one frame per page, with TikZ blocks as `diagram` items, speaker notes on request (`read_pages(notes=true)`) and figure files resolved through the deck's `resource-path` (attached by `get_asset` when `images.enabled` is on). `CREPE_READER_ROOTS` can restrict the readable folders.
+- `load`: title, parts of a PDF bundle, outline with pages, ids of figures, tables, equations and references, tracked-change counts of a DOCX, warnings.
+- `read`: pages, sections, items, search terms, page images and tracked changes, several at once; `save_to` writes a Markdown copy or a page image. PDF equations come as text and image.
+- `unload`: deletes the extracted text and the memory of what was sent.
+- Formats: PDF through PyMuPDF; DOCX, ODT, RTF, EPUB, HTML, LaTeX, reStructuredText, Markdown, Org, Jupyter, PPTX, XLSX and CSV through pandoc. `CREPE_READER_ROOTS` can restrict the readable folders.
 
 ---
 
@@ -253,7 +231,7 @@ So install with `--enable-all` whenever the active provider is ACP-based:
 ```
 
 Nothing is lost. ACP hosts defer MCP tool *schemas* behind their own tool-search and
-fetch them only on use, so the expensive part (~21 KB / ~5.2k tokens across the 48
+fetch them only on use, so the expensive part (~21 KB / ~5.2k tokens across the
 tools) still stays out of context — the same saving, made by the host rather than by
 Goose. Keep the default gated layout only for native Goose providers, where Goose
 loads every enabled schema up front.
@@ -328,6 +306,7 @@ pre-commit install                                   # hooks mirror CI
 
 ### Unreleased
 
+- **Breaking: task tools.** The 50 single-method tools are replaced by 16: `load`, `read`, `unload`; `build`, `compile` and `documents` / `presentations`; `build` and `spreadsheets`; `build`, `compile` and `diagrams` (diagrams can now be written and edited); `search` and `fetch`. There are no aliases: update prompts and allow-lists that name old tools, then run `./install.py --install` again.
 - **Broken math fonts repaired**: PDFs whose `ToUnicode` map holds half surrogate pairs (seen with Aspose and Cambria Math) no longer read as U+FFFD; the map is rebuilt in memory from the embedded font.
 - **Equations as text and image**: `get_asset` returns every PDF equation as linear text with its crop, with a note when the text lacks symbols (brackets drawn as shapes) and a `warning` instead of the text when it cannot be read. The MathML, which repeated the text, is no longer sent. Only PyMuPDF is used: nothing extra to install on Linux or macOS.
 - **Loop guard**: an identical reply is sent once; the second time a short notice, then an error. `again=true` sends it again, and the memory expires after 15 idle minutes.

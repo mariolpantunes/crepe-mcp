@@ -6,8 +6,7 @@ Read the crepe skill (SKILL.md and the reference it points to for the task) firs
    - Slide 1: "Solar Power" — two-column layout: left with 3 bullet facts, right with the equation $P = IV$
    - Slide 2: section divider with content "# Wind Power" (no title)
    - Slide 3: "Python Example" — a Python code block printing "Hello, clean energy!"
-3. Call lint_presentation() — fix any issues before proceeding
-4. Compile to PPTX at /tmp/energy_test.pptx
-5. Render as PNGs and report the list of PNG paths
+3. Compile to PPTX at /tmp/energy_test.pptx with previews, fixing any issue it reports
+4. Report the list of PNG paths
 
 Rules: do NOT use \includegraphics or any raw LaTeX command. Use standard Markdown image syntax ![](path) for any images.

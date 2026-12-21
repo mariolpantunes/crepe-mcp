@@ -21,8 +21,8 @@ _LOCK = threading.Lock()
 
 NOTICE = (
     "Same result as an earlier {tool} call: it is already in your context, so it is not sent again. Do not repeat "
-    "it. Use that reply, ask for something else (another section, page or item, or render_page_image to look at a "
-    "page), or write your answer. Pass again=true only if the earlier reply is no longer in your context."
+    "it. Use that reply, ask for something else (another section, page or item, or an image of a page), or write "
+    "your answer. Pass again=true only if the earlier reply is no longer in your context."
 )
 
 
@@ -41,6 +41,13 @@ def check(tool: str, document: str, payload: str, again: bool = False) -> str | 
     if count == 1:
         return notice
     raise ReaderError(f"Repeated {count + 1} times. {notice}")
+
+
+def forget(document: str) -> None:
+    """Forget what was sent about one document."""
+    with _LOCK:
+        for key in [k for k in _SEEN if k[0] == document]:
+            del _SEEN[key]
 
 
 def reset() -> None:

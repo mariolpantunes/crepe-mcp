@@ -95,7 +95,7 @@ class TestFastMCPPrompts(unittest.TestCase):
         self.assertIn("Quantum Computing", res)
         self.assertIn("Physics Conference", res)
         self.assertIn("12-slide", res)
-        self.assertIn("lint_presentation", res)
+        self.assertIn("compile(presentation_id", res)
 
     def test_technical_report_prompt(self):
         res = technical_report_prompt("Architecture Specification", "Cloud Systems", chapter_count=5)
