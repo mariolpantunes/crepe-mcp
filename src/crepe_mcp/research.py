@@ -42,6 +42,24 @@ _playwright_instance: Any = None
 _playwright_browser: Any = None
 _browser_lock: asyncio.Lock | None = None
 _browser_pgid: int | None = None
+# Fetches currently using the browser, and the pending idle shutdown (issue #3).
+_browser_users: int = 0
+_idle_task: asyncio.Task | None = None
+_atexit_registered = False
+
+# Close Chromium after this many idle seconds; 0 keeps it alive until the server stops.
+DEFAULT_BROWSER_IDLE_TIMEOUT = 600.0
+
+
+def _browser_idle_timeout() -> float:
+    """Seconds without a fetch before the browser closes (CREPE_BROWSER_IDLE_TIMEOUT)."""
+    raw = os.environ.get("CREPE_BROWSER_IDLE_TIMEOUT", "").strip()
+    if not raw:
+        return DEFAULT_BROWSER_IDLE_TIMEOUT
+    try:
+        return max(float(raw), 0.0)
+    except ValueError:
+        return DEFAULT_BROWSER_IDLE_TIMEOUT
 
 
 def _get_browser_lock() -> asyncio.Lock:
@@ -412,7 +430,7 @@ async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
         )
         return {"content": "", "error": f"{hint} fetch_webpage reads only http:// and https:// web pages."}
 
-    browser = await _ensure_browser()
+    browser = await _acquire_browser()
     if browser is not None:
         context = None
         try:
@@ -438,6 +456,7 @@ async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
                     await context.close()
                 except Exception:
                     pass
+            await _release_browser()
 
     # --- urllib fallback ---
     warning: str | None = (
@@ -494,34 +513,23 @@ except (ValueError, AttributeError):
     pass
 
 
-async def _ensure_browser() -> Any:
-    """Lazily launch Chromium only when fetch_webpage is invoked."""
-    global _playwright_instance, _playwright_browser, _browser_pgid
-    if _playwright_browser is not None:
-        return _playwright_browser
+def _resolve_browser_path() -> str | None:
+    browser_path = os.environ.get("CREPE_HEADLESS_BROWSER_PATH", "").strip()
+    if not browser_path:
+        return None
+    if os.path.isfile(browser_path):
+        return browser_path
+    return shutil.which(browser_path)
 
-    async with _get_browser_lock():
-        if _playwright_browser is not None:
-            return _playwright_browser
 
-        browser_path = os.environ.get("CREPE_HEADLESS_BROWSER_PATH", "").strip()
-        if not browser_path:
-            return None
-        if not os.path.isfile(browser_path):
-            resolved = shutil.which(browser_path)
-            if resolved:
-                browser_path = resolved
-            else:
-                return None
+async def _launch_browser(browser_path: str) -> tuple[Any, Any]:
+    """Start Playwright and Chromium; record the browser's process group. Returns (playwright, browser)."""
+    global _browser_pgid
+    from playwright.async_api import async_playwright
 
-        from playwright.async_api import async_playwright
-
-        pw = await async_playwright().start()
-        _playwright_instance = pw
-
-        profiles_before: set[str] = set(
-            glob.glob(os.path.join(tempfile.gettempdir(), "playwright_chromiumdev_profile-*"))
-        )
+    pw = await async_playwright().start()
+    profiles_before: set[str] = set(glob.glob(os.path.join(tempfile.gettempdir(), "playwright_chromiumdev_profile-*")))
+    try:
         browser = await pw.chromium.launch(
             headless=True,
             executable_path=browser_path,
@@ -531,29 +539,122 @@ async def _ensure_browser() -> Any:
                 "--disable-gpu",
             ],
         )
-        _playwright_browser = browser
+    except BaseException:
+        await pw.stop()
+        raise
 
-        profiles_after: set[str] = set(
-            glob.glob(os.path.join(tempfile.gettempdir(), "playwright_chromiumdev_profile-*"))
-        )
-        new_profiles = profiles_after - profiles_before
-        if new_profiles:
-            profile_dir = next(iter(new_profiles))
-            try:
-                result = subprocess.run(
-                    ["pgrep", "-f", profile_dir],
-                    capture_output=True,
-                    text=True,
-                    timeout=3,
-                )
-                pids = [int(p) for p in result.stdout.split() if p.isdigit()]
-                if pids:
-                    _browser_pgid = os.getpgid(min(pids))
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass
+    profiles_after: set[str] = set(glob.glob(os.path.join(tempfile.gettempdir(), "playwright_chromiumdev_profile-*")))
+    new_profiles = profiles_after - profiles_before
+    if new_profiles:
+        profile_dir = next(iter(new_profiles))
+        try:
+            result = subprocess.run(
+                ["pgrep", "-f", profile_dir],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            pids = [int(p) for p in result.stdout.split() if p.isdigit()]
+            if pids:
+                _browser_pgid = os.getpgid(min(pids))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return pw, browser
 
+
+def _browser_alive(browser: Any) -> bool:
+    try:
+        return bool(browser.is_connected())
+    except Exception:
+        return False
+
+
+async def _close_browser_locked() -> None:
+    """Close Chromium and stop the Playwright driver. Caller holds the browser lock (or is shutting down)."""
+    global _playwright_browser, _playwright_instance
+    browser, pw = _playwright_browser, _playwright_instance
+    _playwright_browser = None
+    _playwright_instance = None
+    if browser is not None:
+        try:
+            await browser.close()
+        except Exception:
+            pass
+    _kill_browser_group()
+    if pw is not None:
+        try:
+            await pw.stop()
+        except Exception:
+            pass
+
+
+async def _ensure_browser_locked() -> Any:
+    global _playwright_instance, _playwright_browser, _atexit_registered
+    if _playwright_browser is not None:
+        if _browser_alive(_playwright_browser):
+            return _playwright_browser
+        # Crashed or disconnected: clean up and launch a new one.
+        await _close_browser_locked()
+
+    browser_path = _resolve_browser_path()
+    if browser_path is None:
+        return None
+
+    _playwright_instance, _playwright_browser = await _launch_browser(browser_path)
+    if not _atexit_registered:
         atexit.register(_kill_browser_group)
+        _atexit_registered = True
+    return _playwright_browser
+
+
+async def _ensure_browser() -> Any:
+    """Lazily launch Chromium only when fetch_webpage is invoked."""
+    if _playwright_browser is not None and _browser_alive(_playwright_browser):
         return _playwright_browser
+    async with _get_browser_lock():
+        return await _ensure_browser_locked()
+
+
+def _cancel_idle_close() -> None:
+    global _idle_task
+    if _idle_task is not None and _idle_task is not asyncio.current_task():
+        _idle_task.cancel()
+    _idle_task = None
+
+
+async def _idle_close(delay: float) -> None:
+    global _idle_task
+    await asyncio.sleep(delay)
+    async with _get_browser_lock():
+        if _idle_task is not asyncio.current_task():
+            return  # superseded by a newer fetch
+        _idle_task = None
+        if _browser_users == 0:
+            await _close_browser_locked()
+
+
+async def _acquire_browser() -> Any:
+    """Launch (or reuse) the browser for one fetch; it is never closed while in use."""
+    global _browser_users
+    async with _get_browser_lock():
+        _cancel_idle_close()
+        browser = await _ensure_browser_locked()
+        if browser is not None:
+            _browser_users += 1
+        return browser
+
+
+async def _release_browser() -> None:
+    """End one fetch; the last one out schedules the idle shutdown."""
+    global _browser_users, _idle_task
+    async with _get_browser_lock():
+        _browser_users = max(_browser_users - 1, 0)
+        if _browser_users or _playwright_browser is None:
+            return
+        delay = _browser_idle_timeout()
+        if delay > 0:
+            _cancel_idle_close()
+            _idle_task = asyncio.get_running_loop().create_task(_idle_close(delay))
 
 
 @asynccontextmanager
@@ -561,17 +662,13 @@ async def browser_lifespan(_server: object):  # type: ignore[type-arg]
     """FastMCP lifespan context manager: manage the Playwright browser lifecycle.
 
     Startup is instant: Chromium is lazily launched only when fetch_webpage
-    is invoked. On server shutdown, any running browser instance is stopped.
+    is invoked, and closed again after CREPE_BROWSER_IDLE_TIMEOUT idle seconds.
+    On server shutdown, any running browser instance is stopped.
     """
     try:
         yield
     finally:
-        global _playwright_browser, _playwright_instance
-        _playwright_browser = None
-        _kill_browser_group()
-        if _playwright_instance is not None:
-            try:
-                await _playwright_instance.stop()
-            except Exception:
-                pass
-            _playwright_instance = None
+        global _browser_users
+        _cancel_idle_close()
+        _browser_users = 0
+        await _close_browser_locked()
