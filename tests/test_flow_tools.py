@@ -52,7 +52,7 @@ class TestPresentationFlow(IsolatedTestCase):
         deck = made["presentation_id"]
         self.assertEqual((made["applied"], len(made["slides"])), (3, 3))
         edits = [{"op": "delete", "index": 0}, {"op": "move", "index": 1, "to": 0}]
-        self.assertEqual(len(call(presentations, "build", presentation_id=deck, slides=edits)["slides"]), 2)
+        self.assertEqual(len(call(presentations, "build", presentation_id=deck, edits=edits)["slides"]), 2)
         shown = call(presentations, "presentations", presentation_id=deck, slides=[0])
         self.assertEqual(shown["content"][0]["title"], "S2")
         self.assertEqual(call(presentations, "compile", presentation_id=deck), {"valid": True, "compiled": False})
@@ -65,7 +65,7 @@ class TestPresentationFlow(IsolatedTestCase):
     def test_bad_edit_changes_nothing(self):
         deck = call(presentations, "build", meta={"title": "T"})["presentation_id"]
         with self.assertRaises(ToolError):
-            call(presentations, "build", presentation_id=deck, slides=[{"title": "a", "content": "b"}, {"op": "set"}])
+            call(presentations, "build", presentation_id=deck, edits=[{"op": "set", "index": 0}])
         self.assertEqual(call(presentations, "presentations", presentation_id=deck)["slides"], [])
 
 

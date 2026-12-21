@@ -5,12 +5,13 @@ Read when: building, editing or compiling a slide deck (server `crepe-presentati
 ## Workflow
 
 ```
-build(meta?, slides=[{title, content}, ...])             -> presentation_id and the slide titles
+build(meta={title, ...}, slides=[{title, content}, ...]) -> presentation_id and the slide titles
 compile(presentation_id, output_path, format, previews?) -> checks, then writes 'pdf' or 'pptx'
 presentations(presentation_id?, action?)                 -> list, show, export, duplicate, delete
 ```
 
-Change a deck with `build(presentation_id, slides=[...])`; each entry has `op`: `add` (default; appends, or inserts at `index`), `set` (index, title, content), `delete` (index) or `move` (index, to). Entries apply in order. All entries are checked first; if one fails while applying, the error says which were already applied.
+`meta` makes the title page: do not add a slide for it. `slides` are appended.
+Change a deck with `build(presentation_id, edits=[...])`; each has `op` and `index`: `set` or `insert` (title, content), `delete`, or `move` (to). Edits apply in order; all are checked first, and if one fails while applying, the error says which were already applied.
 `meta` holds title, subtitle, author, institute, date; author and institute default to the user's own values.
 `build(presentation_id, source_path=... | markdown=...)` replaces all slides by splitting on `##` and bare `#` headings.
 `presentations(id, slides=[0, 3])` shows those slides in full; `action="export"` returns the Markdown and `config.yml` (and writes them to `output_dir`); `action="delete"` needs `confirm=true`.
@@ -68,4 +69,4 @@ Speaker notes. PDF only.
 
 `output_path` must be absolute. `previews=true` also renders the slides as PNG; PPTX rendering needs LibreOffice. Without `output_path`, `compile` only checks.
 
-The check parses every slide and reports forbidden LaTeX, images that do not exist and broken slide structure, with `slide_index` and `line`. Fix with `build` (`op="set"`), then compile again.
+The check parses every slide and reports forbidden LaTeX, images that do not exist and broken slide structure, with `slide_index` and `line`. Fix with `build` (`edits`, `op="set"`), then compile again.

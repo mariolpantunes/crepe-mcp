@@ -61,7 +61,8 @@ from crepe_mcp.store import (
 
 PRESENTATION_INSTRUCTIONS = """\
 CREPE Presentations Engine Guidelines:
-1. build(slides=[{op:'add', title, content}, ...]) without presentation_id creates a deck. Send all slides in one call.
+1. build(meta={title}, slides=[{title, content}, ...]) creates a deck; meta makes the title page. Send all slides
+   in one call. Change a deck with build(presentation_id, edits=[{op, index, ...}]).
 2. Content is Pandoc Markdown (--slide-level=2); columns use fenced divs (:::: {.columns}); no raw LaTeX;
    images as ![caption](/absolute/path.png). A section divider has content '# Section Title' only.
 3. compile(presentation_id, output_path=...) checks the slides, then writes PDF or PPTX; previews=true renders them.
@@ -598,39 +599,41 @@ class Meta(BaseModel):
     date: str | None = None
 
 
+class NewSlide(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(description="Slide heading; empty only for a section divider.")
+    content: str = Field(description="Pandoc Markdown body; '# Section Title' alone makes a section divider.")
+
+
 class SlideEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    op: Literal["add", "set", "delete", "move"] = "add"
-    index: int | None = Field(None, description="Slide index from 0; omit with add to append.")
-    title: str | None = None
-    content: str | None = Field(None, description="Pandoc Markdown of the slide.")
-    to: int | None = Field(None, description="New index, for move.")
+    op: Literal["set", "insert", "delete", "move"]
+    index: int = Field(description="Slide index, from 0.")
+    title: str | None = Field(None, description="For set and insert.")
+    content: str | None = Field(None, description="For set and insert.")
+    to: int | None = Field(None, description="For move: the new index.")
 
 
-def _check_slide(number: int, edit: SlideEdit) -> None:
-    missing = {
-        "add": [n for n in ("title", "content") if getattr(edit, n) is None],
-        "set": [n for n in ("index", "title", "content") if getattr(edit, n) is None],
-        "delete": [] if edit.index is not None else ["index"],
-        "move": [n for n in ("index", "to") if getattr(edit, n) is None],
-    }[edit.op]
+def _check_edit(number: int, edit: SlideEdit) -> None:
+    wanted = {"set": ("title", "content"), "insert": ("title", "content"), "delete": (), "move": ("to",)}[edit.op]
+    missing = [name for name in wanted if getattr(edit, name) is None]
     if missing:
-        raise ToolError(f"Edit {number} ({edit.op}) needs {', '.join(missing)}.")
+        raise ToolError(f"Edit {number} ({edit.op}) needs {', '.join(missing)}. Nothing was changed.")
 
 
 @mcp.tool
 def build(
     presentation_id: Annotated[str | None, Field(description="Omit to create a presentation.")] = None,
-    meta: Annotated[Meta | None, Field(description="Title and authors.")] = None,
-    slides: Annotated[list[SlideEdit] | None, Field(description="Slide changes, in order.")] = None,
+    meta: Annotated[Meta | None, Field(description="Title and authors; they make the title page.")] = None,
+    slides: Annotated[list[NewSlide] | None, Field(description="New slides, appended in order.")] = None,
+    edits: Annotated[list[SlideEdit] | None, Field(description="Changes to existing slides, in order.")] = None,
     markdown: Annotated[str | None, Field(description="Replace all slides with this Markdown source.")] = None,
     source_path: Annotated[str | None, Field(description="Replace all slides with this Markdown file.")] = None,
 ) -> dict[str, Any]:
-    """Create or change a presentation: metadata and any number of slides in one call."""
-    if slides and (markdown is not None or source_path is not None):
-        raise ToolError("Pass either slides or markdown/source_path.")
-    for number, edit in enumerate(slides or []):
-        _check_slide(number, edit)
+    """Create or change a presentation in one call. The title page comes from meta: do not add a slide for it.
+    Example: build(meta={"title": "T"}, slides=[{"title": "Aim", "content": "- one"}])."""
+    for number, edit in enumerate(edits or []):
+        _check_edit(number, edit)
     given = meta.model_dump(exclude_none=True) if meta else {}
     key: str = presentation_id or create_presentation(**{"title": "Untitled", **given})["presentation_id"]
     if presentation_id is not None and given:
@@ -639,14 +642,14 @@ def build(
         done(import_presentation_source(key, markdown, source_path))
 
     def apply(edit: SlideEdit) -> dict[str, Any]:
-        index = edit.index if edit.index is not None else 1_000_000
         if edit.op == "delete":
-            return delete_slide(key, index)
+            return delete_slide(key, edit.index)
         if edit.op == "move":
-            return move_slide(key, index, edit.to or 0)
-        return set_slide(key, index, edit.title or "", edit.content or "", insert=edit.op == "add")
+            return move_slide(key, edit.index, edit.to or 0)
+        return set_slide(key, edit.index, edit.title or "", edit.content or "", insert=edit.op == "insert")
 
-    results = apply_edits(slides or [], apply)
+    results = apply_edits(edits or [], apply)
+    results += [done(set_slide(key, 1_000_000, slide.title, slide.content)) for slide in slides or []]
     shown = done(get_presentation(key))
     reply: dict[str, Any] = {"presentation_id": key, "applied": len(results), "slides": shown["slides"]}
     warnings = [w for result in results for w in result.get("warnings", [])]
