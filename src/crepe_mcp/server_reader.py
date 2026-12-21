@@ -266,10 +266,11 @@ def _equation_reply(detail: dict[str, Any], page: int) -> None:
     note = "Text rebuilt from the page, it may lose fractions or limits: check it against the image."
     if stored == PARTIAL:
         note = "The text lacks symbols drawn as shapes (such as brackets): read the image."
-    if stored == UNREADABLE or "\ufffd" in detail["content"]:
+    if stored == UNREADABLE or "\ufffd" in detail["content"] or not detail["content"].strip():
         detail["content"] = ""
-        note = f"No usable text: read the image, or render page {page}."
-    detail["note"] = f"{note} The image may include neighbouring equations."
+        detail["warning"] = f"The text of this equation cannot be read: use the image, or render page {page}."
+        note = ""
+    detail["note"] = f"{note} The image may include neighbouring equations.".strip()
 
 
 @mcp.tool(annotations={"readOnlyHint": True})

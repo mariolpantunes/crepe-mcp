@@ -15,6 +15,7 @@ from crepe_mcp.reader import repeat
 from crepe_mcp.reader.assets import _drawn_glyphs
 from crepe_mcp.reader.store import close_all
 from crepe_mcp.reader.unicode_repair import open_pdf, repair, repair_cmap
+from crepe_mcp.server_reader import _equation_reply
 
 TEXT = "KAN"
 
@@ -134,6 +135,22 @@ class TestUnreadableEquation(IsolatedTestCase):
                 self.assertNotIn("<math", detail["content"])
                 self.assertIn(note, detail["note"])
                 self.assertEqual(reply[1].type, "image")
+
+
+class TestUnreadableReply(unittest.TestCase):
+    def test_no_text_gives_a_warning(self):
+        for content, stored in (("y = \ufffd", "unreadable"), ("", "text"), ("\ufffd\n<math></math>", "text+mathml")):
+            with self.subTest(content=content):
+                detail = {"content": content, "format": stored}
+                _equation_reply(detail, 3)
+                self.assertEqual(detail["content"], "")
+                self.assertIn("render page 3", detail["warning"])
+
+    def test_readable_text_has_no_warning(self):
+        detail = {"content": "y = x\n<math></math>", "format": "text+mathml"}
+        _equation_reply(detail, 3)
+        self.assertEqual(detail["content"], "y = x")
+        self.assertNotIn("warning", detail)
 
 
 class TestRepeatGuard(IsolatedTestCase):
