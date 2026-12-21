@@ -107,27 +107,33 @@ class TestDrawnSymbols(unittest.TestCase):
 
 
 class TestUnreadableEquation(IsolatedTestCase):
-    def test_equation_with_drawn_brackets_comes_as_an_image(self):
+    def build(self, brackets: bool) -> str:
         builder = PaperBuilder()
         builder.new_page()
         builder.paragraph(filler(1, 4))
         builder.paragraph("The loss is defined as follows.")
         top = builder.y
         builder.equation([("y", "italic"), ("=", "normal"), ("x", "italic")], 1)
-        shape = builder.page.new_shape()
-        left = builder.column_box()[0] + 70
-        shape.draw_bezier((left, top + 8), (left - 4, top + 11), (left - 4, top + 14), (left, top + 17))
-        shape.finish(fill=(0, 0, 0))
-        shape.commit()
+        if brackets:
+            shape = builder.page.new_shape()
+            left = builder.column_box()[0] + 70
+            shape.draw_bezier((left, top + 8), (left - 4, top + 11), (left - 4, top + 14), (left, top + 17))
+            shape.finish(fill=(0, 0, 0))
+            shape.commit()
         builder.paragraph(f"where x is the input, as Eq. (1) shows. {filler(2, 4)}")
-        pdf = str(builder.save(self.tmp_path / "eq.pdf"))
         self.addCleanup(close_all)
+        return str(builder.save(self.tmp_path / f"eq{int(brackets)}.pdf"))
 
-        reply = call("get_asset", path=pdf, asset="equation:1").content
-        detail = json.loads(reply[0].text)
-        self.assertEqual((detail["format"], detail["content"]), ("unreadable", ""))
-        self.assertEqual(reply[1].type, "image")
-        self.assertIn("equation:1", " ".join(data("open_document", path=pdf)["warnings"]))
+    def test_equation_comes_as_text_and_image_without_asking(self):
+        for brackets, note in ((False, "check it against the image"), (True, "drawn as shapes")):
+            with self.subTest(brackets=brackets):
+                reply = call("get_asset", path=self.build(brackets), asset="equation:1").content
+                detail = json.loads(reply[0].text)
+                self.assertEqual(detail["format"], "text")
+                self.assertIn("y = x", detail["content"])
+                self.assertNotIn("<math", detail["content"])
+                self.assertIn(note, detail["note"])
+                self.assertEqual(reply[1].type, "image")
 
 
 class TestRepeatGuard(IsolatedTestCase):

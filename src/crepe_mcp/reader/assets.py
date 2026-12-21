@@ -71,7 +71,8 @@ FIGURE_TABLE_RE = re.compile(
     rf"^(?P<kind>figure|fig|table|tab)\.?\s*(?P<number>{LABEL_NUMBER}){LABEL_END}", re.IGNORECASE
 )
 BLOCK_RE = re.compile(r"^(?P<kind>algorithm|listing)\s+(?P<number>\d+)\b", re.IGNORECASE)
-UNREADABLE = "unreadable"  # content format of an equation whose text misses symbols
+UNREADABLE = "unreadable"  # content format of an equation whose text holds unreadable characters
+PARTIAL = "partial"  # readable text without the symbols painted as shapes (stretched brackets)
 EQUATION_NUMBER_RE = re.compile(r"^\((?P<number>\d{1,3})\)$")
 REFERENCE_RE = re.compile(r"^\[(?P<number>\d{1,4})\]")
 STATEMENT_BUDGET = 3000  # characters of a statement and its proof (reply budget)
@@ -1168,8 +1169,10 @@ def build_assets(
             if not content:
                 inside = [ln for ln in body if ln is not line and _centre_inside((ln.x0, ln.y0, ln.x1, ln.y1), block)]
                 content, content_format, confidence = "\n".join(_rows(inside, tolerance)), "text", "low"
-            if content and ("\ufffd" in content or _drawn_glyphs(drawings_of(page.number), block, metrics.line_height)):
-                content_format = UNREADABLE  # the text misses symbols: the reader is given the page image instead
+            if "\ufffd" in content:
+                content_format = UNREADABLE
+            elif content and _drawn_glyphs(drawings_of(page.number), block, metrics.line_height):
+                content_format = PARTIAL
             number = _number(match.group("number"))
             add(
                 Asset(

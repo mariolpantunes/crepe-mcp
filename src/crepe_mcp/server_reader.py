@@ -30,7 +30,7 @@ from mcp.types import TextContent
 from pydantic import Field
 
 from crepe_mcp.reader import crops, reading, repeat
-from crepe_mcp.reader.assets import UNREADABLE
+from crepe_mcp.reader.assets import PARTIAL, UNREADABLE
 from crepe_mcp.reader.common import ReaderError, page_span, resolve_path
 from crepe_mcp.reader.figures import figure_url, image_png, resolve_figure
 from crepe_mcp.reader.markdown_export import export_markdown
@@ -257,6 +257,21 @@ def _figure_image(document: Path, found: dict[str, Any], detail: dict[str, Any],
     return Image(data=image_png(figure, max_side), format="png")
 
 
+def _equation_reply(detail: dict[str, Any], page: int) -> None:
+    """Linear text of a PDF equation (the stored MathML repeats it) with what it can be trusted for."""
+    stored = detail["format"]
+    if detail["content"].endswith("</math>"):
+        detail["content"] = detail["content"].rsplit("\n", 1)[0]
+    detail["format"] = "text"
+    note = "Text rebuilt from the page, it may lose fractions or limits: check it against the image."
+    if stored == PARTIAL:
+        note = "The text lacks symbols drawn as shapes (such as brackets): read the image."
+    if stored == UNREADABLE or "\ufffd" in detail["content"]:
+        detail["content"] = ""
+        note = f"No usable text: read the image, or render page {page}."
+    detail["note"] = f"{note} The image may include neighbouring equations."
+
+
 @mcp.tool(annotations={"readOnlyHint": True})
 @_agent_errors
 def get_asset(
@@ -269,13 +284,13 @@ def get_asset(
         ),
     ],
     include_image: Annotated[
-        bool, Field(description="Attach a cropped image of a PDF item, if images are enabled on this server.")
+        bool, Field(description="Attach a crop of a PDF item (equations always have one), if images are enabled.")
     ] = False,
     again: Again = False,
 ) -> list[Any]:
     """Inspect one numbered item: caption and content as text (table cells as Markdown, equations as linear text
     or TeX, algorithm lines, listings, theorem-like statements with their proof, reference entry), how it was
-    located, and the sentences citing it. An equation whose text misses symbols comes as an image."""
+    located, and the sentences citing it. A PDF equation comes as text and image."""
     resolved, store = _open(path)
     found = store.asset(asset)
     if found is None:
@@ -308,13 +323,9 @@ def get_asset(
         detail["frame"] = frame
     image: Image | None = None
     images = crops.settings()
-    if detail["format"] == "text+mathml":  # the MathML repeats the linear text
-        detail["content"] = detail["content"].rsplit("\n", 1)[0]
-        detail["format"] = "text"
-    if detail["format"] == UNREADABLE:
-        detail["content"] = ""
-        detail["note"] = f"The text of this item misses symbols. Read the image, or render page {found['page']}."
-        include_image = True
+    if found["kind"] == "equation" and resolved.suffix.lower() == ".pdf":
+        _equation_reply(detail, found["page"])
+        include_image = True  # the text of a PDF equation is a reconstruction: the image is what the paper shows
     if not include_image:
         detail["image"] = "not requested"
     elif not images["enabled"]:

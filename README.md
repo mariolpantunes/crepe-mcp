@@ -329,7 +329,7 @@ pre-commit install                                   # hooks mirror CI
 ### Unreleased
 
 - **Broken math fonts repaired**: PDFs whose `ToUnicode` map holds half surrogate pairs (seen with Aspose and Cambria Math) no longer read as U+FFFD; the map is rebuilt in memory from the embedded font.
-- **Unreadable equations**: an equation still missing symbols, or with brackets drawn as shapes, is returned by `get_asset` as `format: "unreadable"` with its image; `open_document` lists them. PDF equations are returned as linear text only (the MathML repeated it).
+- **Equations as text and image**: `get_asset` returns every PDF equation as linear text with its crop, with a note when the text lacks symbols (brackets drawn as shapes) and no text when it is unreadable. The MathML, which repeated the text, is no longer sent. Only PyMuPDF is used: nothing extra to install on Linux or macOS.
 - **Loop guard**: an identical reply is sent once; the second time a short notice, then an error. `again=true` sends it again, and the memory expires after 15 idle minutes.
 
 ### 0.5.0

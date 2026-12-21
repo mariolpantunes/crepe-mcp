@@ -114,7 +114,7 @@ def overview(store: DocumentStore, path: Path) -> dict[str, Any]:
         )
     hidden = list(dict.fromkeys(a["id"] for a in assets if a["content_format"] == "unreadable"))
     if hidden:
-        warnings.append(f"{', '.join(hidden)}: no usable text; get_asset returns the image of each")
+        warnings.append(f"{', '.join(hidden)}: no usable text; read the image get_asset returns")
     if warnings:
         reply["warnings"] = warnings
     return reply
