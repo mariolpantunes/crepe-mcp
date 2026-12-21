@@ -626,7 +626,7 @@ def build(
     presentation_id: Annotated[str | None, Field(description="Omit to create a presentation.")] = None,
     meta: Annotated[Meta | None, Field(description="Title and authors; they make the title page.")] = None,
     slides: Annotated[list[NewSlide] | None, Field(description="New slides, appended in order.")] = None,
-    edits: Annotated[list[SlideEdit] | None, Field(description="Changes to existing slides, in order.")] = None,
+    edits: Annotated[list[SlideEdit] | None, Field(description="In order; indexes shift.")] = None,
     markdown: Annotated[str | None, Field(description="Replace all slides with this Markdown source.")] = None,
     source_path: Annotated[str | None, Field(description="Replace all slides with this Markdown file.")] = None,
 ) -> dict[str, Any]:
