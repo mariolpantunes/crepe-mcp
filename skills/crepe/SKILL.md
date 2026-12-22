@@ -5,7 +5,7 @@ license: MIT
 compatibility: Needs the crepe-* MCP servers (run install.py --install in the crepe-mcp repo). PDF output needs pandoc and lualatex; PPTX/DOCX previews need LibreOffice; reading non-PDF files needs pandoc; diagrams need draw.io; web fetching uses Chromium.
 metadata:
   author: Mario Antunes
-  version: "0.5.0"
+  version: "1.0.0"
 ---
 
 # crepe
