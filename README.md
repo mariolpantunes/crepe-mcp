@@ -135,7 +135,7 @@ Each tool is one task, not one API method: a call takes everything the step need
 - `build` creates (without an id) or changes: slides (`add`, `set`, `delete`, `move`), chapters and sections, workbook sheets and cells, or draw.io XML and single cells. Input is checked before it is applied or written.
 - `compile` checks the content and stops on problems, then writes PDF, PPTX, DOCX or an image; `previews=true` renders the pages.
 - `presentations`, `documents`, `spreadsheets`, `diagrams` list and inspect; deleting needs `confirm=true`.
-- `search` asks Semantic Scholar, OpenAlex and arXiv at once (optionally Tavily web search and Wikipedia) and merges duplicates; a failing source is reported and the others still answer. `fetch` reads several pages or Wikipedia articles.
+- `search` asks Semantic Scholar, OpenAlex and arXiv at once (optionally Tavily web search and Wikipedia) and merges duplicates; a failing or slow source (over 90 s) is reported and the others still answer. `fetch` reads several pages or Wikipedia articles.
 
 ### Reader
 
@@ -303,6 +303,11 @@ pre-commit install                                   # hooks mirror CI
 ---
 
 ## Release notes
+
+### Unreleased
+
+- **`search` keeps the answers it has**: one call takes at most 90 seconds; a slow source is named in `problems` with the queries it finished, and the answers of the others are returned. A source at its daily budget is not asked again in the same call.
+- **Reader layouts**: reference lists numbered `1.`, equation numbers glued to the text or of an appendix, tables printed in parts, centred headings and title pages without an abstract heading are read; figure crops are tighter.
 
 ### 1.0.0 (breaking)
 

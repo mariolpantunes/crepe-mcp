@@ -16,5 +16,5 @@ fetch(targets, max_chars=10000)      -> text of each page
 ## Rules
 
 - Cite what you found: title, authors, year and URL from the result, never from memory.
-- A source that fails is listed in `problems` and the others still answer: report it. Never ask for a key in the chat.
+- A source that fails, or gives no answer in 90 seconds, is listed in `problems` and the others still answer: report it. Do not repeat the search for a source at its budget. Never ask for a key in the chat.
 - Raise `limit` or rephrase before concluding that nothing exists. Results are summaries: `fetch` the text you quote.

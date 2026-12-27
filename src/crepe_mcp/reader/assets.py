@@ -30,7 +30,7 @@ import sys
 import tempfile
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -38,7 +38,7 @@ from typing import Any
 import pymupdf as fitz
 
 from crepe_mcp.reader.document import Line, Page
-from crepe_mcp.reader.equations import equation_text
+from crepe_mcp.reader.equations import diagonal, equation_text
 from crepe_mcp.reader.heuristics import (
     CAPTION_REGION,
     FIGURE_MIN_HEIGHT,
@@ -52,9 +52,11 @@ from crepe_mcp.reader.heuristics import (
 )
 from crepe_mcp.reader.indexes import (
     CAPTION_RE,
+    EQUATION_NUMBER,
     LABEL_END,
     LABEL_NUMBER,
     LABEL_ONLY_RE,
+    MATH_CHAR_RE,
     PROOF_RE,
     REFERENCES_RE,
     SENTENCE_END_RE,
@@ -73,8 +75,10 @@ FIGURE_TABLE_RE = re.compile(
 BLOCK_RE = re.compile(r"^(?P<kind>algorithm|listing)\s+(?P<number>\d+)\b", re.IGNORECASE)
 UNREADABLE = "unreadable"  # content format of an equation whose text holds unreadable characters
 PARTIAL = "partial"  # readable text without the symbols painted as shapes (stretched brackets)
-EQUATION_NUMBER_RE = re.compile(r"^\((?P<number>\d{1,3})\)$")
-REFERENCE_RE = re.compile(r"^\[(?P<number>\d{1,4})\]")
+EQUATION_NUMBER_RE = re.compile(rf"^\((?P<number>{EQUATION_NUMBER})\)$")
+GLUED_NUMBER_RE = re.compile(rf"^(?P<text>.*\S)\s+(?P<label>\({EQUATION_NUMBER}\))$")
+PANEL_RE = re.compile(r"^\([a-z]\)\s")  # '(a) Inclusion criteria', the title of a part of a table
+REFERENCE_RE = re.compile(r"^(?:\[(?P<number>\d{1,4})\]|(?P<dotted>\d{1,4})\.(?=\s|$))")
 STATEMENT_BUDGET = 3000  # characters of a statement and its proof (reply budget)
 # A citation names one item or a list of them: 'Fig. 3', 'Figs. 3 and 4', 'Tables 1-3', 'Eqs. (5)-(7)'
 _ITEM = rf"\(?{LABEL_NUMBER}\)?"
@@ -85,7 +89,8 @@ MENTION_RES = {
     "algorithm": re.compile(rf"\bAlgorithms?\s+{_LIST}", re.IGNORECASE),
     "listing": re.compile(rf"\bListings?\s+{_LIST}", re.IGNORECASE),
     "equation": re.compile(
-        r"\b(?:Eqs?\.|Equations?)\s*(\(\d+\)(?:\s*(?:,|and|&|or|–|-|to)\s*\(\d+\))*)", re.IGNORECASE
+        rf"\b(?:Eqs?\.|Equations?)\s*(\({EQUATION_NUMBER}\)(?:\s*(?:,|and|&|or|–|-|to)\s*\({EQUATION_NUMBER}\))*)",
+        re.IGNORECASE,
     ),
     **{kind: re.compile(rf"\b{kind}s?\s+{_LIST}", re.IGNORECASE) for kind in STATEMENT_KINDS},
 }
@@ -131,6 +136,8 @@ class Mention:
 class _Geometry:
     images: list[Rect] = field(default_factory=list)
     shapes: list[Rect] = field(default_factory=list)
+    pieces: list[Rect] = field(default_factory=list)  # every drawn part, also those too small to be a figure alone
+    backgrounds: list[Rect] = field(default_factory=list)  # white areas: they show where a plot lies, not its edge
     rules: list[Rect] = field(default_factory=list)
     tables: list[Rect] = field(default_factory=list)
     joined: list[Rect] = field(default_factory=list)  # rule pieces of one row joined, top to bottom
@@ -153,6 +160,10 @@ def _near(a: Rect, b: Rect, pad: float) -> bool:
 def _centre_inside(inner: Rect, outer: Rect) -> bool:
     x, y = (inner[0] + inner[2]) / 2, (inner[1] + inner[3]) / 2
     return outer[0] <= x <= outer[2] and outer[1] <= y <= outer[3]
+
+
+def line_box(line: Line) -> Rect:
+    return (line.x0, line.y0, line.x1, line.y1)
 
 
 def _cluster(rects: list[Rect], pad: float) -> list[Rect]:
@@ -215,9 +226,14 @@ def _geometry(
     for drawing in paths:
         rect = _rect(drawing["rect"])
         width, height = rect[2] - rect[0], rect[3] - rect[1]
-        if beyond_text(rect):
+        rule = height <= RULE_MAX_THICKNESS * em and width >= RULE_MIN_LENGTH * em
+        # the rule that closes a table filling the page stands just below the last line of text
+        if beyond_text(rect) and not (rule and top <= rect[1] <= bottom + CLOSING_RULE_REACH * line_height):
             continue
-        if height <= RULE_MAX_THICKNESS * em and width >= RULE_MIN_LENGTH * em:
+        if _invisible(drawing):
+            geometry.backgrounds.append(rect)
+            continue
+        if rule:
             geometry.rules.append(rect)
         elif height > RULE_MAX_THICKNESS * em and width > RULE_MAX_THICKNESS * em:
             pieces.append(rect)
@@ -229,6 +245,7 @@ def _geometry(
         if cluster[3] - cluster[1] >= FIGURE_MIN_HEIGHT * line_height
         and cluster[2] - cluster[0] >= FIGURE_MIN_WIDTH * em
     ]
+    geometry.pieces = sorted(set(pieces))
     geometry.images = sorted(set(geometry.images))
     geometry.rules.sort()
     if with_tables:
@@ -238,6 +255,79 @@ def _geometry(
         )
         geometry.ruled = _ruled_regions(geometry.joined, page, metrics)
     return geometry
+
+
+def _invisible(drawing: dict[str, Any]) -> bool:
+    """A white area without an outline: the background of a plot, which may reach over the caption or its neighbour."""
+    fill = drawing.get("fill")
+    return drawing.get("type") == "f" and fill is not None and min(fill) >= WHITE
+
+
+def _under_panels(caption: Rect, ruled: list[Rect], page: Page, metrics: Metrics) -> Rect | None:
+    """The region of a table printed in parts: '(a) ...' stands between its caption and its rules, and every further
+    part is opened by its own panel title right below the part before."""
+    titles = sorted((line for line in page.body_lines() if PANEL_RE.match(line.text)), key=lambda line: line.y0)
+    reach, region, foot = CAPTION_REGION * metrics.line_height, None, caption[3]
+    for title in titles:
+        if not 0 <= title.y0 - foot <= reach:
+            continue
+        below = [r for r in ruled if 0 <= r[1] - title.y1 <= reach and r[0] <= (title.x0 + title.x1) / 2 <= r[2]]
+        if not below:
+            break
+        part = _union(line_box(title), min(below, key=lambda r: r[1]))
+        region = part if region is None else _union(region, part)
+        foot = part[3]
+    return region
+
+
+def _owns(caption: Line, drawing: Rect, page: Page, metrics: Metrics) -> bool:
+    """True when a drawing ends right above a caption, in the caption's column."""
+    gap = caption.y0 - drawing[3]
+    left, right = _column_range(page, caption.column)
+    return (
+        left <= (drawing[0] + drawing[2]) / 2 <= right
+        and -metrics.line_height <= gap <= CAPTION_REGION * metrics.line_height
+    )
+
+
+def _on_background(caption: Rect, backgrounds: list[Rect], metrics: Metrics) -> Rect | None:
+    """The white area a plot was painted on, cut at its caption: thin bars and lines form no region of their own."""
+    reach, x = CAPTION_REGION * metrics.line_height, (caption[0] + caption[2]) / 2
+    fitting = [
+        (b[0], b[1], b[2], min(b[3], caption[1]))
+        for b in backgrounds
+        if b[0] <= x <= b[2]
+        and abs(b[3] - caption[1]) <= reach
+        and caption[1] - b[1] >= FIGURE_MIN_HEIGHT * metrics.line_height
+    ]
+    return max(fitting, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if fitting else None
+
+
+def _image_before(caption: Line, images: list[Rect], page: Page, metrics: Metrics) -> Rect | None:
+    """The picture of a caption that opens a text column: the text flow left it at the foot of the column before."""
+    body = page.body_lines()
+    if caption.column != 1 or any(line.column == 1 and line.y1 <= caption.y0 for line in body):
+        return None
+    foot = max((line.y1 for line in body if line.column == 0), default=0.0)
+    left, right = _column_range(page, 0)
+    below = [r for r in images if r[1] >= foot - metrics.line_height and left <= (r[0] + r[2]) / 2 <= right]
+    return max(below, key=lambda r: r[3]) if below else None
+
+
+def _split_numbers(body: list[Line], page: Page, metrics: Metrics) -> list[Line]:
+    """Body lines with an equation number glued to the end of its formula ('x < B (8)') cut in two. The number keeps
+    the negative id of its line. A sentence that ends in '(8)' stays whole: it holds words."""
+    out: list[Line] = []
+    for line in body:
+        match = GLUED_NUMBER_RE.match(line.text)
+        at_edge = line.x1 >= _column_range(page, line.column)[1] - INDENT * metrics.body_size
+        if not match or not at_edge or PROSE_WORD_RE.search(match["text"]) or not MATH_CHAR_RE.search(match["text"]):
+            out.append(line)
+            continue
+        cut = line.x1 - (line.x1 - line.x0) * len(match["label"]) / len(line.text)
+        out.append(replace(line, text=match["text"], x1=cut))
+        out.append(replace(line, text=match["label"], x0=cut, id=-line.id))
+    return out
 
 
 def _with_labels(region: Rect, page: Page, metrics: Metrics) -> Rect:
@@ -669,6 +759,18 @@ def _repair_rows(grid: list[list[str]]) -> list[list[str]]:
     return [[r[i] for i in keep] for r in out]
 
 
+def _content_words(pdf_page: Any) -> list[Any]:
+    """The words of a page without those of diagonal lines: a watermark ("For Review Only") crosses the table cells
+    and would fill the gaps that separate the columns."""
+    marks = {
+        (block["number"], index)
+        for block in pdf_page.get_text("dict", flags=fitz.TEXTFLAGS_WORDS)["blocks"]
+        for index, line in enumerate(block.get("lines", []))
+        if diagonal(line)
+    }
+    return [word for word in pdf_page.get_text("words") if (word[5], word[6]) not in marks]
+
+
 def _table_text(
     pdf_page: Any, region: Rect, page: Page, metrics: Metrics, page_drawings: list[dict[str, Any]] | None = None
 ) -> tuple[str, str, str]:
@@ -679,7 +781,7 @@ def _table_text(
     thickness = RULE_MAX_THICKNESS * em
     align = RULE_ALIGNMENT * em
     clip = fitz.Rect(region[0] - align, region[1] - row, region[2] + align, region[3] + row)
-    words = pdf_page.get_text("words")
+    words = _content_words(pdf_page)
     inside_region = (clip.x0, clip.y0, clip.x1, clip.y1)
     all_paths: list[dict[str, Any]] = pdf_page.get_drawings() if page_drawings is None else page_drawings
     drawings = [d["rect"] for d in all_paths if _near(_rect(d["rect"]), inside_region, 0)]
@@ -736,6 +838,16 @@ def _drawn_glyphs(drawings: list[dict[str, Any]], block: tuple[float, float, flo
     return False
 
 
+TITLED_RE = re.compile(r"\s*(?:fig(?:ure)?|table)\b\.?\s*[\w.]*\w\s*[.:|–—-]\s*[^\W\d_]", re.IGNORECASE)
+CONTINUED_RE = re.compile(r"\bcont(?:inued|inuation|\.|')", re.IGNORECASE)
+WHITE = 0.99  # every colour component at least this: white
+CLOSING_RULE_REACH = 2  # line heights below the text block within which a rule still closes a table
+FIGURE_PROSE_WORDS = 4  # words that make a line of body type above a figure running text rather than a label
+FIGURE_CAPTION_REACH = 8  # line heights between the drawings and the caption (axis titles, panel captions)
+CONTINUATION = 6  # line heights within which a row opening with an operator may go on with a numbered equation
+OPENING_OPERATORS = tuple("+-−±×·=<>≤≥≈")
+
+
 def _display_block(number: Line, band: list[Line], body: list[Line], numbers: list[Line], metrics: Metrics) -> Rect:
     """The display equation around a numbered row: the row plus adjacent lines within a line height that are set
     apart from prose (indented from the column's usual left edge, or in smaller type: limits, scripts, fraction
@@ -749,7 +861,25 @@ def _display_block(number: Line, band: list[Line], body: list[Line], numbers: li
     for line in band:
         block = _union(block, (line.x0, line.y0, min(line.x1, number.x0), line.y1))
     own = (number.y0 + number.y1) / 2
-    others = [(other.y0 + other.y1) / 2 for other in numbers if other is not number]
+    # numbers of the other text column stand beside this equation and own none of its rows
+    rivals = [o for o in numbers if o is not number and (o.column == number.column or -1 in (o.column, number.column))]
+    others = [(other.y0 + other.y1) / 2 for other in rivals]
+    column_numbers = sorted((other.y0 + other.y1) / 2 for other in numbers if other.column == number.column)
+
+    def lead(centre: float) -> str:
+        row = [other for other in column if abs((other.y0 + other.y1) / 2 - centre) <= SAME_ROW * line_height]
+        return min(row, key=lambda other: other.x0).text.lstrip() if row else ""
+
+    def owner(centre: float) -> float:
+        """The numbered row that a row between two numbered rows belongs to: the closer one, except that a row opening
+        with an operator goes on with the equation above when the equation below opens with its own left-hand side."""
+        above = max((c for c in column_numbers if c < centre), default=None)
+        below = min((c for c in column_numbers if c > centre), default=None)
+        if above is not None and below is not None and centre - above <= CONTINUATION * line_height:
+            follows = lead(below)
+            if lead(centre)[:1] in OPENING_OPERATORS and follows[:1] not in OPENING_OPERATORS and "=" in follows:
+                return above
+        return min([own, *others], key=lambda c: abs(c - centre))
 
     def in_prose_row(line: Line) -> bool:
         # the text row around the line (pieces split at inline math) starts at the column's left edge and holds prose
@@ -770,7 +900,7 @@ def _display_block(number: Line, band: list[Line], body: list[Line], numbers: li
             and (line.x0 >= left + INDENT * em or metrics.smaller(line.size))
             and len(PROSE_WORD_RE.findall(line.text)) < 3
             and not CAPTION_RE.match(line.text)
-            and not any(abs(centre - other) < abs(centre - own) for other in others)
+            and owner(centre) == own
             and not in_prose_row(line)
         )
 
@@ -779,8 +909,9 @@ def _display_block(number: Line, band: list[Line], body: list[Line], numbers: li
         grown = False
         for line in body:
             box = (line.x0, line.y0, line.x1, line.y1)
-            near = line.y1 >= block[1] - line_height and line.y0 <= block[3] + line_height
-            if near and not _centre_inside(box, block) and displayed(line):
+            reach = line_height * (2 if line.text.lstrip()[:1] in OPENING_OPERATORS else 1)
+            near = line.y1 >= block[1] - line_height and line.y0 <= block[3] + reach
+            if near and _union(block, box) != block and displayed(line):
                 block = _union(block, box)
                 grown = True
     return block
@@ -792,6 +923,65 @@ def _column_range(page: Page, column: int) -> tuple[float, float]:
     if not selected:
         return (0.0, page.width)
     return (min(line.x0 for line in selected), max(line.x1 for line in selected))
+
+
+def _whole_figure(caption: Rect, chosen: Rect | None, found: _Geometry, page: Page, metrics: Metrics) -> Rect | None:
+    """All that is drawn between a caption and the running text or caption above it: the panels of one figure, its
+    boxes and arrows, and their labels. None when nothing (more) is drawn there, the figure lies below its caption, or
+    another caption stands beside this one (the drawings above cannot be told apart)."""
+    if chosen is not None and chosen[1] >= caption[1]:
+        return None
+    tolerance = SAME_ROW * metrics.line_height
+    drawn = [*found.pieces, *found.images]
+    body = [line for line in page.body_lines() if line.y0 < caption[3] and not _centre_inside(line_box(line), caption)]
+    column = _column_range(page, next((ln.column for ln in page.body_lines() if ln.y0 == caption[1]), -1))
+    left, right = min(column[0], caption[0]), max(column[1], caption[2])
+    if len({line.column for line in page.body_lines()} - {-1}) <= 1:  # one column: a figure may be wider than the text
+        left, right = 0.0, page.width
+    if chosen is not None:
+        left, right = min(left, chosen[0]), max(right, chosen[2])
+    labels: list[Rect] = []
+    top = 0.0
+    for line in body:
+        box = line_box(line)
+        if not left <= (box[0] + box[2]) / 2 <= right:
+            continue
+        titled = CAPTION_RE.match(line.text) is not None
+        if titled and box[3] > caption[1] + tolerance:
+            return None
+        if box[3] > caption[1] + tolerance:
+            continue
+        prose = len(PROSE_WORD_RE.findall(line.text)) >= FIGURE_PROSE_WORDS and not metrics.smaller(line.size)
+        if titled or (prose and not any(_centre_inside(box, part) for part in drawn)):
+            top = max(top, box[3])
+        else:
+            labels.append(box)
+    parts = [
+        part
+        for part in drawn
+        if part[1] >= top - tolerance and part[3] <= caption[1] + tolerance and left <= (part[0] + part[2]) / 2 <= right
+    ]
+    if not parts:
+        return None
+    region = parts[0]
+    for part in parts[1:]:
+        region = _union(region, part)
+    if (
+        region[3] - region[1] < FIGURE_MIN_HEIGHT * metrics.line_height
+        or region[2] - region[0] < FIGURE_MIN_WIDTH * metrics.body_size
+        or caption[1] - region[3] > FIGURE_CAPTION_REACH * metrics.line_height
+    ):
+        return None
+    for box in sorted(
+        labels, key=lambda label: label[1]
+    ):  # last lines of the caption or paragraph above, one right below the other
+        if box[3] <= region[1] + tolerance and top > 0 and top - tolerance <= box[1] <= top + metrics.line_height / 2:
+            top = box[3]
+    for box in sorted(labels, key=lambda label: -label[3]):
+        reach = (1 if box[3] <= region[1] else 2) * metrics.line_height
+        if box[1] >= top - tolerance and _near(region, box, reach):
+            region = _union(region, box)
+    return region if chosen is None else _union(region, chosen)
 
 
 def _nearest(
@@ -1029,11 +1219,23 @@ def build_assets(
         asset.segment = segment_of_page.get(asset.page, 0)
         key = (asset.segment, asset.id)
         kept = assets.get(key)
-        # a label printed without its text (a stray 'Fig. 1.' above the figure) loses to the caption carrying it
-        if kept is None or (
-            LABEL_ONLY_RE.match(kept.caption.strip()) and not LABEL_ONLY_RE.match(asset.caption.strip())
+        # a label printed without its text (a stray 'Fig. 1.' above the figure) loses to the caption carrying it, and
+        # so does a line of prose opening with the label ('Figure 3).')
+        if (
+            kept is None
+            or (LABEL_ONLY_RE.match(kept.caption.strip()) and not LABEL_ONLY_RE.match(asset.caption.strip()))
+            or (kept.bbox is None and TITLED_RE.match(asset.caption) and not TITLED_RE.match(kept.caption))
         ):
             assets[key] = asset
+        elif (
+            asset.kind in ("figure", "table")
+            and TITLED_RE.match(asset.caption)
+            and asset.caption.strip().lower() != kept.caption.strip().lower()
+            and not CONTINUED_RE.search(asset.caption)
+        ):
+            # the authors gave two items the same number: the second one stays readable under its own id
+            asset.id = f"{asset.id}b"
+            assets.setdefault((asset.segment, asset.id), asset)
 
     for paragraph, kind, number, label in captions:
         first = lines_by_id[paragraph.first_line]
@@ -1052,13 +1254,44 @@ def build_assets(
             options = [("caption+table", "high", r) for r in found.tables]
             options += [("caption+rules", "medium", r) for r in found.ruled]
         choice = _nearest(caption_rect, options, _column_range(page, first.column), metrics)
+        panels = _under_panels(caption_rect, found.ruled, page, metrics) if kind == "table" else None
+        if panels is not None:
+            choice = ("caption+panels", "medium", panels)
         method, confidence, bbox = choice if choice else ("caption", "low", None)
+        if kind == "figure":
+            if bbox is not None and bbox[1] >= caption_rect[3] - tolerance:
+                others = [ln for ln in caption_lines(first.page) if ln.y0 > caption_rect[3]]
+                if any(_owns(other, bbox, page, metrics) for other in others):
+                    # the drawing below stands right above the next caption: look above this one first
+                    above = _whole_figure(caption_rect, None, found, page, metrics)
+                    above = above or _on_background(caption_rect, found.backgrounds, metrics)
+                    if above is not None:
+                        method, confidence, bbox = "caption+drawing", "medium", above
+            whole = _whole_figure(caption_rect, bbox, found, page, metrics)
+            if whole is not None and whole != bbox:
+                method = "caption+drawing" if bbox is None else method
+                confidence, bbox = "medium" if bbox is None else confidence, whole
+            if bbox is None and (behind := _on_background(caption_rect, found.backgrounds, metrics)) is not None:
+                method, confidence, bbox = "caption+drawing", "medium", behind
+            if bbox is None and (before := _image_before(first, found.images, page, metrics)) is not None:
+                method, confidence, bbox = "caption+image", "medium", before
         content, content_format = "", "text"
         ends = first.page
-        if bbox is not None and kind == "table":
+        sideways = bbox is None and kind == "table" and page.sideways
+        if sideways:  # the rules run the other way and no grid is read: the item is the whole page
+            turned = page.body_lines()
+            method, confidence = "sideways page", "medium"
+            bbox = (
+                min(t.x0 for t in turned),
+                min(t.y0 for t in turned),
+                max(t.x1 for t in turned),
+                max(t.y1 for t in turned),
+            )
+            content = "\n".join(ln.text for ln in page.body_lines() if ln.id not in {s.id for s in span})
+        elif bbox is not None and kind == "table":
             run = (
                 [(first.page, bbox)]
-                if method == "caption+table"
+                if method in ("caption+table", "caption+panels")
                 else _table_run(
                     first.page,
                     bbox,
@@ -1144,7 +1377,7 @@ def build_assets(
         )
 
     for page in pages:
-        body = page.body_lines()
+        body = _split_numbers(page.body_lines(), page, metrics)
         number_lines = [line for line in body if EQUATION_NUMBER_RE.match(line.text)]
         for line in body:
             match = EQUATION_NUMBER_RE.match(line.text)
@@ -1164,7 +1397,7 @@ def build_assets(
             band = [ln for ln in row if not EQUATION_NUMBER_RE.match(ln.text)]
             block = _display_block(line, band, body, number_lines, metrics)
             number_box = (line.x0, line.y0, line.x1, line.y1)
-            content, confidence = equation_text(doc[page.number - 1], block, number_box)
+            content, confidence = equation_text(doc[page.number - 1], block, number_box, drawings_of(page.number))
             content_format = "text+mathml"
             if not content:
                 inside = [ln for ln in body if ln is not line and _centre_inside((ln.x0, ln.y0, ln.x1, ln.y1), block)]
@@ -1187,7 +1420,7 @@ def build_assets(
                     content_format,
                     "number-line",
                     confidence,
-                    paragraph_of_line.get(line.id, 0),
+                    paragraph_of_line.get(abs(line.id), 0),
                     line.column,
                     line.y0,
                 )
@@ -1262,7 +1495,7 @@ def build_assets(
         for paragraph in paragraphs:
             match = REFERENCE_RE.match(paragraph.text) if paragraph.kind == "reference" else None
             if match and section.paragraph < paragraph.id < end:
-                number = _number(match.group("number"))
+                number = _number(match.group("number") or match.group("dotted"))
                 first = lines_by_id[paragraph.first_line]
                 add(
                     Asset(

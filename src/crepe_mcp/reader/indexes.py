@@ -55,12 +55,17 @@ UNNUMBERED_RE = re.compile(
     re.IGNORECASE,
 )
 AFTER_REFERENCES_RE = re.compile(r"^(?:appendix(?:\s+\w+)?|acknowledg(?:e)?ments?|abstract)[.:]?$", re.IGNORECASE)
+# author initials of a reference entry ('1. Pan, B.; Hirota, K.', '1. J. Smith and'), not the '1. Introduction' of a
+# second manuscript copy
+ENTRY_RE = re.compile(
+    r"[,;]\s*(?:[A-Z]\.[-\s]?){1,3}(?:[,;]|\s|$)|^\d+\.?\s+(?:[A-Z]\.[-\s]?){1,3}\s*[A-Z][a-z]|\bet al\b"
+)
 REFERENCES_RE = re.compile(r"^(?:references|bibliography)$", re.IGNORECASE)
 # Printed item numbers: 3, IV, 3.2 (section-based), S3 / S.3 / A1 (supplementary or appendix), and the parts of a
 # numbered item, 5a / 5(a) / 5.(b) -- the letter belongs to the number, so 5a and 5b are two items, not one.
-LABEL_NUMBER = r"(?:[A-Z]\.?\s?\d+(?:\.\d+)?|\d+(?:\.\d+)?|[IVX]+)(?:\.?\s?\([a-z]\)|[a-z])?"
+LABEL_NUMBER = r"(?:[A-Z]\.?\s?\d+(?:\.\d+)?|\d+(?:\.\d+)?|[IVX]+)(?:[.\s]?\([a-z]\)|[a-z])?"
 LABEL_END = r"(?![A-Za-z0-9])"  # a number may end in a letter or ')', where \b does not hold
-CAPTION_KIND = r"(?:figure|fig|table|tab|algorithm|alg|listing)\.?"  # full name or short name, with or without '.'
+CAPTION_KIND = r"(?:figure|fig|table|tab|algorithm|alg|listing)(?![A-Za-z])\.?"  # full or short name, '.' or not
 CAPTION_RE = re.compile(rf"^{CAPTION_KIND}\s*{LABEL_NUMBER}{LABEL_END}", re.IGNORECASE)
 LABEL_ONLY_RE = re.compile(rf"^{CAPTION_KIND}\s*{LABEL_NUMBER}\s*[.:]?$", re.IGNORECASE)
 # What separates a caption's label from its text. A space does not: 'Table 1 briefly describes ...' is a sentence.
@@ -74,11 +79,15 @@ STATEMENT_RE = re.compile(
 PROOF_RE = re.compile(r"^proof\b", re.IGNORECASE)
 
 REFERENCE_START_RE = re.compile(r"^\[\d{1,4}\]")
+DOTTED_ENTRY_RE = re.compile(r"^(\d{1,4})\.(?=\s|$)")  # '12. Smith, J.': a reference only when it is the next number
+EQUATION_NUMBER = r"(?:[A-Z]\.?)?\d{1,3}(?:\.\d{1,3})?[a-z]?"  # (12), (3.2), (A1), (S.4), (5a)
 SENTENCE_END_RE = re.compile(r"[.:?!]\s*$")
-EQUATION_TAG_RE = re.compile(r"^\(\d{1,3}\)$")  # a line holding only an equation number ends a display
+EQUATION_TAG_RE = re.compile(rf"^\({EQUATION_NUMBER}\)$")  # a line holding only an equation number ends a display
 ROMAN_DIGITS = {"I": 1, "V": 5, "X": 10}
 
 Style = tuple[str, bool, bool]
+CENTRED = 1.0  # distance (in body type sizes) from the middle of the column within which a heading is centred
+HEADING_GAP = 2.5  # widest space (in body type sizes) between a section number and its title
 
 
 @dataclass
@@ -311,10 +320,29 @@ def _page_cells(page: Page, metrics: Metrics, starts: dict[int, float]) -> set[i
     crowded = _crowded(body, row, metrics.body_size)
     cells: set[int] = set()
     rows = _RowIndex(body)
+    lefts = _column_lefts(page, metrics)
+    titles: set[int] = set()
+    for line in body:
+        # '2.1 | Problem Formulation': the number of a heading and its title, printed apart, are no table row
+        mates = rows.mates(line, row)
+        if (
+            len(mates) == 1
+            and line.font != metrics.body_font
+            and SECTION_NUMBER_RE.match(line.text.strip())
+            and (
+                abs(line.x0 - lefts.get(line.column, line.x0)) <= margin
+                or abs((line.x0 + mates[0].x1) - (lefts.get(line.column, 0.0) + edges.get(line.column, page.width)))
+                <= 2 * CENTRED * metrics.body_size
+            )
+            and _style(mates[0]) == _style(line)
+            and metrics.same_size(mates[0].size, line.size)
+            and 0 <= mates[0].x0 - line.x1 <= HEADING_GAP * metrics.body_size
+        ):
+            titles.update((line.id, mates[0].id))
     by_column: dict[int, list[Line]] = {}
     for line in body:
         by_column.setdefault(line.column, []).append(line)
-        if line.id not in crowded:
+        if line.id not in crowded or line.id in titles:
             continue
         low, high = starts.get(line.column, 0.0) - margin, edges.get(line.column, page.width) + margin
         if any(
@@ -324,7 +352,7 @@ def _page_cells(page: Page, metrics: Metrics, starts: dict[int, float]) -> set[i
     for column_lines in by_column.values():
         ordered = sorted(column_lines, key=lambda line: (line.y0, line.x0))
         for index, line in enumerate(ordered):
-            if line.id in cells:
+            if line.id in cells or line.id in titles:
                 continue
             for above in reversed(ordered[:index]):
                 if above.y1 < line.y0 - gap_limit:
@@ -332,6 +360,7 @@ def _page_cells(page: Page, metrics: Metrics, starts: dict[int, float]) -> set[i
                 if (
                     above.id in cells
                     and metrics.same_size(above.size, line.size)
+                    and not (_style(above) != _style(line) and NUMBERED_RE.match(line.text))  # a heading below it
                     and line.x0 < above.x1
                     and above.x0 < line.x1
                     and above.y0 < line.y0
@@ -399,7 +428,7 @@ def _candidates(pages: list[Page], metrics: Metrics) -> list[_Candidate]:
                 if any(member.id in cells for member in group):
                     continue  # a table cell, not a heading
                 joined_text = " ".join(member.text.strip() for member in group)
-                restart = after_references and _restarts_numbering(joined_text)
+                restart = after_references and _restarts_numbering(joined_text) and not ENTRY_RE.search(joined_text)
                 candidate = _candidate(number, titles, metrics, edge, after_references and not restart)
                 if candidate is None:
                     continue
@@ -594,6 +623,7 @@ def build_indexes(pages: list[Page], metrics: Metrics) -> tuple[list[Paragraph],
     current: Paragraph | None = None
     previous: Line | None = None
     after_references = False
+    entries = 0  # references of a list numbered "1.", "2." read so far
 
     for page in pages:
         lefts = _column_lefts(page, metrics)
@@ -620,13 +650,16 @@ def build_indexes(pages: list[Page], metrics: Metrics) -> tuple[list[Paragraph],
                 sections.append(section)
                 stack.append(section)
                 if REFERENCES_RE.match(heading.title):
-                    after_references = True
+                    after_references, entries = True, 0
                 elif heading.title.lower() == "abstract" or level == 1 and reading is not None and reading.value == 1:
                     after_references = False
                 current, previous = None, last
                 continue
 
             reference_start = after_references and REFERENCE_START_RE.match(line.text) is not None
+            dotted = DOTTED_ENTRY_RE.match(line.text) if after_references else None
+            if dotted and int(dotted.group(1)) == entries + 1:
+                reference_start, entries = True, entries + 1
             opens = (
                 previous is None
                 or line.page != previous.page

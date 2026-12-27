@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -135,6 +136,30 @@ class TestResearchFlow(unittest.TestCase):
         self.assertEqual(reply["results"][0]["doi"], "10.1/x")
         self.assertEqual(reply["results"][0]["source"], "scholar+openalex")
         self.assertIn("HTTP 500", reply["problems"][0])
+
+    def test_a_slow_source_does_not_hold_back_the_others(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with (
+            patch("crepe_mcp.server_research.SEARCH_SECONDS", 0.3),
+            patch(
+                "crepe_mcp.server_research.academic_search", side_effect=lambda *_: release.wait(5) and {"papers": []}
+            ),
+            patch("crepe_mcp.server_research.openalex_search", return_value={"papers": [{"title": "Found"}]}),
+        ):
+            reply = call(research, "search", queries=["a", "b"], sources=["scholar", "openalex"])
+        self.assertEqual([r["title"] for r in reply["results"]], ["Found"])
+        self.assertIn("scholar: no answer in", reply["problems"][0])
+
+    def test_a_source_at_its_budget_is_asked_once(self):
+        spent = {"papers": [], "error": "OpenAlex daily budget or rate limit reached (HTTP 429)."}
+        with (
+            patch("crepe_mcp.server_research.openalex_search", return_value=spent) as ask,
+            patch("crepe_mcp.server_research.arxiv_search", return_value={"papers": [{"title": "Found"}]}),
+        ):
+            reply = call(research, "search", queries=["a", "b", "c"], sources=["openalex", "arxiv"])
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(len(reply["problems"]), 1)
 
     def test_fetch_reads_several_targets(self):
         with patch("crepe_mcp.server_research.wikipedia_read", return_value={"content": "x"}):

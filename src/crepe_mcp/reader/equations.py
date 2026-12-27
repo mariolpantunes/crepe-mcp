@@ -63,19 +63,33 @@ _OPERATORS = [
     "∐",
     "∐",
 ]
+AXIS = 0.25  # height of the math axis (fraction bars) above the baseline, in type sizes
 TEX_EXTENSION = {
     **{chr(slot): glyph for slot, glyph in enumerate(_SMALL)},
     **{chr(0x10 + slot): glyph for slot, glyph in enumerate(_BIG)},
     **{chr(0x20 + slot): glyph for slot, glyph in enumerate(_BIGGER)},
+    **{chr(0x44 + slot): glyph for slot, glyph in enumerate("⟨⟩")},
     **{chr(0x46 + slot): glyph for slot, glyph in enumerate(_OPERATORS)},
+    **{chr(0x62 + slot): glyph for slot, glyph in enumerate("ˆˆˆ˜˜˜")},  # wide accents
+    **{chr(0x68 + slot): glyph for slot, glyph in enumerate("[]⌊⌋⌈⌉{}")},
     **{chr(slot): "√" for slot in range(0x70, 0x75)},
 }
+# Extension fonts hang their glyphs below the origin. Latin Modern, its OpenType kin and TX fonts name the real
+# characters.
+SLOT_FONTS = ("CMEX",)
+HANGING_FONTS = (*SLOT_FONTS, "LMEX", "LMMATHEXTENSION", "TXEX")
 # Capitals of TeX's symbol fonts are calligraphic, those of the AMS blackboard fonts double-struck.
 SCRIPT_CAPITALS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵", strict=True))
 DOUBLE_STRUCK = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ", strict=True))
 LARGE_OPERATORS = {"∑", "∏", "∫", "∮", "⋃", "⋂", "⨆", "⨀", "⨁", "⨂", "⨄", "⋀", "⋁", "∐"}
 LIMIT_WORDS = {"max", "min", "sup", "inf", "lim", "argmax", "argmin"}
 ACCENTS = {"¯": "̄", "ˆ": "̂", "^": "̂", "˜": "̃", "~": "̃", "˙": "̇", "¨": "̈"}
+
+
+def diagonal(line: dict[str, Any]) -> bool:
+    """True for a text line set at an angle, such as a "For Review Only" watermark across the page. Quarter turns
+    (rotated column headers, landscape tables) are content."""
+    return min(abs(float(value)) for value in line.get("dir", (1.0, 0.0))) > 0.02
 
 
 @dataclass
@@ -113,6 +127,8 @@ def glyphs_in(
     data: Any = pdf_page.get_text("rawdict", clip=fitz.Rect(rect))
     for block in data.get("blocks", []):
         for line in block.get("lines", []):
+            if diagonal(line):
+                continue
             for span in line.get("spans", []):
                 font = str(span.get("font", ""))
                 italic = bool(span.get("flags", 0) & 2) or font.upper().startswith("CMMI") or "Italic" in font
@@ -121,14 +137,16 @@ def glyphs_in(
                     x0, y0, x1, y1 = char["bbox"]
                     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
                     outside = not (rect[0] <= cx <= rect[2] and rect[1] <= cy <= rect[3])
+                    if "\ufe00" <= text <= "\ufe0f":
+                        continue  # a variation selector: it marks the size of the bracket before it
                     if not text.strip() or outside or any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in exclude):
                         continue
                     family = font.upper().split("+")[-1]
-                    large = family.startswith("CMEX")
-                    if large:
+                    large = family.startswith(HANGING_FONTS)
+                    if family.startswith(SLOT_FONTS):
                         text = TEX_EXTENSION.get(text, text)
                     elif family.startswith("CMSY"):
-                        text = SCRIPT_CAPITALS.get(text, text)
+                        text = "|" if text == "7" else SCRIPT_CAPITALS.get(text, text)  # slot 7: the bar of ↦
                     elif family.startswith(("MSBM", "BBOLD", "DSROM")):
                         text = DOUBLE_STRUCK.get(text, text)
                     if not text.isprintable():
@@ -189,7 +207,42 @@ def _tokens(glyphs: list[Glyph], size: float) -> list[Node]:
     return nodes
 
 
-def build_row(glyphs: list[Glyph], baseline: float, size: float) -> tuple[list[Node], list[Glyph]]:
+Bar = tuple[float, float, float]  # left, right and height of a fraction bar
+
+
+def fraction_bars(drawings: list[dict[str, Any]], rect: tuple[float, float, float, float]) -> list[Bar]:
+    """Short horizontal strokes inside the equation, top to bottom."""
+    found: set[Bar] = set()
+    for drawing in drawings:
+        x0, y0, x1, y1 = (float(value) for value in drawing["rect"])
+        if y1 - y0 <= 1.0 and x1 - x0 >= 3.0 and x0 >= rect[0] - 1 and x1 <= rect[2] + 1 and rect[1] < y0 < rect[3]:
+            found.add((round(x0, 1), round(x1, 1), round((y0 + y1) / 2, 1)))
+    return sorted(found, key=lambda bar: (bar[2], bar[0]))
+
+
+def _bar_baselines(glyphs: list[Glyph], bars: list[Bar], size: float) -> list[float]:
+    """Baselines of the rows that hold a fraction: a bar lies on the axis of its row, a quarter of the type size above
+    the baseline of the characters beside it."""
+    found: list[float] = []
+    for left, right, height in bars:
+        beside = [
+            g.base
+            for g in glyphs
+            if not g.large
+            and g.size >= SMALL * size
+            and abs(g.base - AXIS * size - height) <= 0.15 * size
+            and not left <= (g.x0 + g.x1) / 2 <= right
+        ]
+        if beside:
+            base = sorted(beside)[len(beside) // 2]
+            if all(abs(base - other) > BAND * size for other in found):
+                found.append(base)
+    return found
+
+
+def build_row(
+    glyphs: list[Glyph], baseline: float, size: float, bars: list[Bar] | None = None
+) -> tuple[list[Node], list[Glyph]]:
     """The items of one row on the given baseline, and the characters that belong to no item of it."""
     band = [
         g
@@ -239,6 +292,25 @@ def build_row(glyphs: list[Glyph], baseline: float, size: float) -> tuple[list[N
                 token.kind, token.children = "limits", [[operator], *parts]
                 token.x0 = min([token.x0] + [g.x0 for g in under + over])
                 token.x1 = max([token.x1] + [g.x1 for g in under + over])
+
+    # fractions with a drawn bar: what stands right above and right below it
+    for left, right, height in bars or []:
+        if abs(baseline - AXIS * size - height) > 0.15 * size:
+            continue
+        near = [
+            g
+            for g in glyphs
+            if id(g) not in claimed
+            and left - 0.1 * size <= (g.x0 + g.x1) / 2 <= right + 0.1 * size
+            and abs(g.base - baseline) <= STACK * size
+            and not (g.large and g.y0 > height + 0.6 * size)  # a tall bracket of the next row
+        ]
+        parts = [[g for g in near if g.base < height], [g for g in near if g.base > height]]
+        if all(any(g.size >= SMALL * size for g in part) for part in parts):
+            claimed.update(id(g) for part in parts for g in part)
+            nodes = [build_row(part, _baseline(part), size)[0] for part in parts]
+            items.append(Node("frac", children=nodes, x0=left, x1=right))
+    stacked = [g for g in stacked if id(g) not in claimed]
 
     # fractions: full-size parts above and below the row that overlap horizontally
     above = _segments([g for g in stacked if g.base < baseline], SEGMENT_GAP * size)
@@ -319,14 +391,23 @@ def _baseline(glyphs: list[Glyph]) -> float:
     return sorted(main)[len(main) // 2]
 
 
-def rebuild(glyphs: list[Glyph], baseline: float, size: float) -> tuple[list[list[Node]], bool]:
-    """Rows of the display (main row on the equation number's baseline, main size the number's size) and whether
-    every character was placed."""
+def rebuild(
+    glyphs: list[Glyph], baseline: float, size: float, bars: list[Bar] | None = None
+) -> tuple[list[list[Node]], bool]:
+    """Rows of the display (main row on the equation number's baseline, main size the number's size; rows with a
+    drawn fraction bar first, since the number may stand between two rows) and whether every character was placed."""
     if not glyphs:
         return [], False
     rows: list[tuple[float, list[Node]]] = []
     remaining = glyphs
+    for current in _bar_baselines(glyphs, bars or [], size):
+        items, remaining = build_row(remaining, current, size, bars)
+        if items:
+            rows.append((current, items))
     current = baseline
+    if rows and remaining:
+        upright = [g for g in remaining if g.size >= SMALL * size and not g.large] or remaining
+        current = min((g.base for g in upright), key=lambda base: abs(base - baseline))
     while remaining:
         items, leftover = build_row(remaining, current, size)
         if items:
@@ -337,7 +418,9 @@ def rebuild(glyphs: list[Glyph], baseline: float, size: float) -> tuple[list[lis
         full = [g for g in remaining if g.size >= SMALL * size]
         if not full:
             break
-        current = min((g.base for g in full), key=lambda base: abs(base - baseline))
+        # a bracket of an extension font hangs from its origin, so it does not mark the baseline of a row
+        upright = [g for g in full if not g.large] or full
+        current = min((g.base for g in upright), key=lambda base: abs(base - baseline))
     rows.sort(key=lambda row: row[0])
     return [items for _, items in rows], not remaining
 
@@ -400,14 +483,17 @@ def mathml(node: Node) -> str:
 
 
 def equation_text(
-    pdf_page: Any, rect: tuple[float, float, float, float], number_box: tuple[float, float, float, float]
+    pdf_page: Any,
+    rect: tuple[float, float, float, float],
+    number_box: tuple[float, float, float, float],
+    drawings: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """(content, confidence): linear text on the first line(s) and MathML on the last line."""
     glyphs = glyphs_in(pdf_page, rect, [number_box])
     number = [g for g in glyphs_in(pdf_page, number_box, []) if g.text.isdigit()]
     if not glyphs or not number:
         return "", "low"
-    rows, complete = rebuild(glyphs, number[0].base, number[0].size)
+    rows, complete = rebuild(glyphs, number[0].base, number[0].size, fraction_bars(drawings or [], rect))
     if not rows:
         return "", "low"
     text = "\n".join(linear(row) for row in rows) if len(rows) > 1 else linear(rows[0])

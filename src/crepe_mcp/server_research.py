@@ -15,7 +15,9 @@ Environment variables (all CREPE_ prefixed):
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
 from itertools import zip_longest
 from typing import Annotated, Any, Literal
 
@@ -113,9 +115,18 @@ async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
 Source = Literal["scholar", "openalex", "arxiv", "web", "wikipedia"]
 PAPER_SOURCES: tuple[Source, ...] = ("scholar", "openalex", "arxiv")
 MAX_RESULTS = 30
+SEARCH_SECONDS = 90.0  # clients drop a call after some minutes, and with it the answers of the sources that did reply
 
 
-def _run_source(source: Source, queries: list[str], limit: int) -> tuple[list[dict[str, Any]], list[str]]:
+@dataclass
+class _Answer:
+    found: list[dict[str, Any]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    done: int = 0
+
+
+def _run_source(source: Source, queries: list[str], limit: int, stop: threading.Event, out: _Answer) -> None:
+    """Ask one source every query. After 'stop' no new query starts; a source at its budget is not asked again."""
     ask = {
         "scholar": lambda q: academic_search(q, limit),
         "openalex": lambda q: openalex_search(q, limit),
@@ -123,14 +134,16 @@ def _run_source(source: Source, queries: list[str], limit: int) -> tuple[list[di
         "web": lambda q: web_search(q, limit),
         "wikipedia": lambda q: wikipedia_search(q, limit),
     }[source]
-    found: list[dict[str, Any]] = []
-    problems: list[str] = []
     for query in queries:
+        if stop.is_set():
+            return
         reply = ask(query)
-        if reply.get("error") or reply.get("warning"):
-            problems.append(f"{source} '{query}': {reply.get('error') or reply.get('warning')}")
-        found += [{**item, "source": source} for item in reply.get("papers", reply.get("results", []))]
-    return found, problems
+        if problem := reply.get("error") or reply.get("warning"):
+            out.problems.append(f"{source} '{query}': {problem}")
+        out.found += [{**item, "source": source} for item in reply.get("papers", reply.get("results", []))]
+        out.done += 1
+        if "budget" in str(problem or ""):
+            return
 
 
 def _merge(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -163,12 +176,25 @@ def search(
 ) -> dict[str, Any]:
     """Search papers (and, if asked, the web or Wikipedia) with several queries at once, duplicates merged."""
     chosen = list(dict.fromkeys(sources or PAPER_SOURCES))
-    with ThreadPoolExecutor(max_workers=len(chosen)) as pool:
-        answers = list(pool.map(lambda source: _run_source(source, queries, limit), chosen))
+    answers = {source: _Answer() for source in chosen}
+    stop = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=len(chosen))
+    jobs = {source: pool.submit(_run_source, source, queries, limit, stop, answers[source]) for source in chosen}
+    wait(jobs.values(), timeout=SEARCH_SECONDS)
+    stop.set()
+    pool.shutdown(wait=False, cancel_futures=True)  # a slow source must not hold back the answers of the others
+    problems: list[str] = []
+    for source, job in jobs.items():
+        if job.done():
+            job.result()
+        else:
+            problems.append(
+                f"{source}: no answer in {SEARCH_SECONDS:.0f} s, {answers[source].done} of {len(queries)} queries done"
+            )
+        problems += answers[source].problems
     # one result of each source in turn, so that the cut does not drop a whole source
-    mixed = [item for row in zip_longest(*(found for found, _ in answers)) for item in row if item]
+    mixed = [item for row in zip_longest(*(list(a.found) for a in answers.values())) for item in row if item]
     results = _merge(mixed)
-    problems = [p for _, found in answers for p in found]
     if not results and problems:
         raise ToolError(" | ".join(problems))
     reply: dict[str, Any] = {"results": results[:MAX_RESULTS], "found": len(results)}

@@ -387,6 +387,17 @@ def render_page_image(
     return [TextContent(type="text", text=json.dumps(saved))]
 
 
+def _page_picture(path: str, page: int) -> list[Any]:
+    """A page for reading: a PDF page is trimmed to its content, other formats are rendered whole."""
+    if not path.lower().endswith(".pdf"):
+        return render_page_image(path, page)
+    resolved, store = _open(path)
+    if not 1 <= page <= store.page_count:
+        raise ReaderError(f"Page {page} is outside this document (1-{store.page_count}).")
+    boxes = [(ln["x0"], ln["y0"], ln["x1"], ln["y1"]) for ln in store.lines(page, ("body",))]
+    return [Image(data=crops.page_png(resolved, page, boxes, int(crops.settings()["max_side"])), format="png")]
+
+
 @ops.tool(annotations={"destructiveHint": True, "idempotentHint": True})
 @_agent_errors
 def document_to_markdown(
@@ -530,7 +541,7 @@ def read(
         if number >= MAX_IMAGES:
             skipped.append(f"image {target}")
         elif target.startswith("page:"):
-            add(f"image {target}", lambda t=target: render_page_image(path, _page_number(t)))
+            add(f"image {target}", lambda t=target: _page_picture(path, _page_number(t)))
         else:
             add(f"image {target}", lambda i=target: get_asset(path, i, True, again))
     if changes:

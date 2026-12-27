@@ -51,7 +51,8 @@ REVIEWER_RE = re.compile(r"^(?:response\s+to\s+)?(?:reviewer|referee)\s*#?\s*\d+
 COMMENT_LINE_RE = re.compile(r"^(?:comment|remark|point|question|concern)\s*#?\s*\d+\s*[.:)]", re.IGNORECASE)
 REPLY_LINE_RE = re.compile(r"^(?:(?:authors?['’]?s?\s+)?(?:response|reply|answer))\s*[:.]", re.IGNORECASE)
 LETTER_RE = re.compile(r"^dear\s+(?:editor|editors|editorial|prof|professor|dr|sir|madam|reviewers?)\b", re.IGNORECASE)
-START_RE = re.compile(r"^(?:abstract|keywords|key\s+words|index\s+terms)\b", re.IGNORECASE)
+# the lines of a title page; a manuscript without an "Abstract" heading still lists its keywords or concepts there
+START_RE = re.compile(r"^(?:abstract|(?:additional\s+)?key\s*words|index\s+terms|ccs\s+concepts)\b", re.IGNORECASE)
 INTRODUCTION_RE = re.compile(r"^introduction$", re.IGNORECASE)
 ROUND_RE = re.compile(r"(?:[._\s-]|\d)R(\d)(?![A-Za-z0-9])", re.IGNORECASE)
 INITIAL_RE = re.compile(r"\binitial\s+submission\b", re.IGNORECASE)

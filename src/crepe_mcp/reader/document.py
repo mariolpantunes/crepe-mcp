@@ -49,6 +49,10 @@ MARKUP_ANNOT_TYPES = tuple(
 )
 
 
+QUARTER_TURNS = ((0, -1), (0, 1))
+SIDEWAYS_LETTERS = 200  # fewer turned letters are a label, not a page
+
+
 @dataclass
 class Line:
     page: int
@@ -80,6 +84,7 @@ class Page:
     images: int
     drawings: int
     markup_annots: int = 0
+    sideways: bool = False  # most of its text is turned (a landscape table on a portrait page)
     lines: list[Line] = field(default_factory=list)
 
     def body_lines(self) -> list[Line]:
@@ -119,7 +124,9 @@ def _line_record(page_no: int, line: dict[str, Any]) -> Line | None:
         color=int(main.get("color", 0)),
         lead_size=round(float(spans[0].get("size", 0.0)), 2),
     )
-    if tuple(round(float(v)) for v in line.get("dir", (1, 0))) != (1, 0):
+    if tuple(round(float(v)) for v in line.get("dir", (1, 0))) in QUARTER_TURNS:
+        record.region = "turned"
+    elif tuple(round(float(v)) for v in line.get("dir", (1, 0))) != (1, 0):
         record.region = "rotated"
     return record
 
@@ -173,9 +180,26 @@ def _lines_from(page_no: int, data: Any) -> list[Line]:
     return out
 
 
+def _turn(lines: list[Line]) -> bool:
+    """Decide which way a page reads. A page whose turned text outweighs its upright text is sideways: the turned
+    lines are its body (kept in the file's order, which follows the turned reading order) and the upright ones,
+    running heads and margin numbers, are set aside. Elsewhere turned lines (watermarks, axis labels) are."""
+    letters = Counter()
+    for line in lines:
+        letters[line.region] += sum(1 for char in line.text if char.isalpha())
+    sideways = letters["turned"] >= SIDEWAYS_LETTERS and letters["turned"] > letters["body"]
+    for line in lines:
+        if line.region == "turned":
+            line.region = "body" if sideways else "rotated"
+        elif sideways and line.region == "body":
+            line.region = "rotated"
+    return sideways
+
+
 def _read_page(page: Any, number: int) -> Page:
     data: Any = page.get_text("dict", flags=EXTRACT_FLAGS)
     lines = _lines_from(number, data)
+    sideways = _turn(lines)
     images = len(page.get_images(full=False))
     # A page without text is either blank or has no text layer (e.g. scanned); no OCR is attempted.
     source = "text" if lines else ("none" if images else "blank")
@@ -189,6 +213,7 @@ def _read_page(page: Any, number: int) -> Page:
         drawings=len(page.get_cdrawings()),
         markup_annots=sum(1 for _ in page.annots(types=MARKUP_ANNOT_TYPES) or []),
         lines=lines,
+        sideways=sideways,
     )
 
 
@@ -290,11 +315,19 @@ def _classify_line_numbers(page: Page) -> None:
     right = max(line.x1 for line in words)
     numbers = [line for line in body if LINE_NUMBER_RE.match(line.text)]
     for side in ([line for line in numbers if line.x1 <= left], [line for line in numbers if line.x0 >= right]):
-        run = sorted(side, key=lambda line: line.y0)
-        values = [int(line.text) for line in run]
-        if len(run) >= LINE_NUMBER_SEQUENCE and all(b > a for a, b in zip(values, values[1:], strict=False)):
-            for line in run:
-                line.region = "linenumber"
+        # ScholarOne proofs carry two columns of numbers side by side (sheet lines and manuscript lines)
+        columns: list[list[Line]] = []
+        for number in sorted(side, key=lambda line: line.x0):
+            if columns and number.x0 < columns[-1][-1].x1:
+                columns[-1].append(number)
+            else:
+                columns.append([number])
+        for column in columns:
+            run = sorted(column, key=lambda line: line.y0)
+            values = [int(line.text) for line in run]
+            if len(run) >= LINE_NUMBER_SEQUENCE and all(b > a for a, b in zip(values, values[1:], strict=False)):
+                for line in run:
+                    line.region = "linenumber"
 
 
 def _columns(page: Page, metrics: Metrics) -> tuple[bool, bool]:
@@ -337,7 +370,11 @@ def _order(page: Page, two_columns: bool, row: float) -> None:
             current.append(line)
         return ordered_rows + sorted(current, key=lambda piece: piece.x0)
 
-    if not two_columns:
+    if page.sideways:  # y and x are swapped on such a page: sorting by them would scramble it
+        for line in body:
+            line.column = 0
+        ordered = body
+    elif not two_columns:
         for line in body:
             line.column = 0
         ordered = rows_of(body)
