@@ -304,10 +304,10 @@ pre-commit install                                   # hooks mirror CI
 
 ## Release notes
 
-### Unreleased
+### 1.1.0
 
 - **`search` keeps the answers it has**: one call takes at most 90 seconds; a slow source is named in `problems` with the queries it finished, and the answers of the others are returned. A source at its daily budget is not asked again in the same call.
-- **Reader layouts**: reference lists numbered `1.`, equation numbers glued to the text or of an appendix, tables printed in parts, centred headings and title pages without an abstract heading are read; figure crops are tighter.
+- **Reader layouts**: reference lists numbered `1.`, equation numbers glued to the text or of an appendix, tables printed in parts, centred headings and title pages without an abstract heading are read; figure crops are tighter. Sideways pages, watermarked pages, multi-row equations and multi-panel figures are read whole; page images are trimmed to their content.
 
 ### 1.0.0 (breaking)
 
