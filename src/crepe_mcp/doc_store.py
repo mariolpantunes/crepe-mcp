@@ -16,8 +16,6 @@ from typing import Any
 
 import yaml
 
-from crepe_mcp._locks import TicketLock
-
 
 @dataclass
 class Section:
@@ -57,7 +55,7 @@ class Document:
     metadata: DocumentMetadata = field(default_factory=DocumentMetadata)
     chapters: list[Chapter] = field(default_factory=list)
     artifacts: dict[str, str] = field(default_factory=dict)
-    lock: TicketLock = field(default_factory=TicketLock, repr=False, compare=False)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
 DOCUMENTS: dict[str, Document] = {}

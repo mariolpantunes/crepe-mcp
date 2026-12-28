@@ -17,7 +17,7 @@ unload(path)  -> deletes the extracted text; do it when done with a confidential
 3. `pages` takes `"3"`, `"4-8"`, `"9-"` or `"2,5-7"`. With no target, `read` returns the text from page 1. A reply holds about 12,000 characters per text target: continue with the `next` cursor in `cursor`, for the same single section or page range.
 4. Reference list entries are left out of page text unless `references=true`; `items=["reference"]` lists them. A kind name (`figure`, `table`, `equation`, ...) lists that kind.
 5. Quote numbers from the item (tables arrive as Markdown, equations as text and image), not from the caption alone.
-6. `images=["page:5"]` or an item id shows what text cannot (a scanned page, a layout, a chart). With `save_to="/abs/page.png"` (one page) it saves the image so a deck can embed it. `save_to="/abs/copy.md"` writes the whole document as Markdown to reuse in `build`; an existing file is refused.
+6. `images=["page:5"]` or an item id shows what text cannot (a scanned page, a layout, a chart). With `save_to="/abs/page.png"` (one page) it saves the image so a deck can embed it. `save_to="/abs/copy.md"` writes the whole document as Markdown to reuse in `build`; an existing file is refused. The other targets of the call are answered as well.
 7. A DOCX is read in its accepted view. Use `changes=true` when the user asks what reviewers changed or commented.
 
 ## Pages

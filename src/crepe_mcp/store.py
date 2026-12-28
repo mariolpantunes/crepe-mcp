@@ -9,31 +9,9 @@ Slides hold a title and their full Pandoc Markdown body (including any
 fenced-div column syntax). Columns are NOT modelled as a separate concept —
 callers embed pandoc column markup directly in the slide content string.
 
-Concurrency: an MCP host can dispatch multiple tool calls from a single
-agent turn concurrently (confirmed empirically -- batched set_slide calls
-against the same presentation raced and silently dropped a slide). Every
-function that reads-then-mutates a Presentation's slides/metadata holds
-that presentation's own lock; new_presentation/delete_presentation/
-list_presentations hold _REGISTRY_LOCK, which guards the PRESENTATIONS
-dict itself.
-
-A plain threading.Lock stops data corruption but not surprising ordering:
-whichever of several waiting threads the OS scheduler wakes up first gets
-to go first, which need not match the order the calls actually arrived in.
-Presentation.lock is a _TicketLock instead, so waiters are served strictly
-in arrival order -- callers that batch several positional set_slide calls
-in one turn get a well-defined execution order to reason about.
-
-That alone is still not sufficient: the reordering that matters happens
-before any of this module's code runs at all (in OS thread scheduling,
-before a thread's first bytecode instruction), so even perfectly fair
-in-store ordering can't undo it -- measured empirically at ~14% of trials
-still landing a slide at an unintended position under realistic concurrent
-load. expected_slide_count (on upsert_slide/insert_slide/delete_slide) is
-the actual fix: an optional optimistic-concurrency check, made atomically
-under the same lock as the mutation, that fails loudly with a clear error
-the moment a call's assumption about the current slide count is stale --
-instead of silently landing somewhere the caller didn't intend.
+A host may send several tool calls of one turn at once: every function that reads
+and then changes a presentation holds its lock, and _REGISTRY_LOCK guards the
+PRESENTATIONS dict itself.
 """
 
 from __future__ import annotations
@@ -44,8 +22,6 @@ import tempfile
 import threading
 import uuid
 from dataclasses import dataclass, field
-
-from crepe_mcp._locks import TicketLock
 
 
 @dataclass
@@ -74,7 +50,7 @@ class Presentation:
     slides: list[Slide] = field(default_factory=list)
     # format -> absolute path on disk (populated after compile_presentation)
     artifacts: dict[str, str] = field(default_factory=dict)
-    lock: TicketLock = field(default_factory=TicketLock, repr=False, compare=False)
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
 PRESENTATIONS: dict[str, Presentation] = {}
@@ -140,37 +116,16 @@ atexit.register(_cleanup_all_workdirs)
 # ---------------------------------------------------------------------------
 
 
-def _check_expected_count(presentation: Presentation, expected_slide_count: int | None) -> None:
-    """Raise ValueError if expected_slide_count is given and stale.
-
-    Must be called while already holding presentation.lock, so the check
-    and the mutation that follows it are atomic together -- otherwise a
-    second call could change the count in the gap between the check and
-    the actual mutation, defeating the whole point.
-    """
-    actual = len(presentation.slides)
-    if expected_slide_count is not None and expected_slide_count != actual:
-        raise ValueError(
-            f"expected_slide_count={expected_slide_count} but the presentation "
-            f"actually has {actual} slide(s) now -- a concurrent call already "
-            "changed it. Read it again to see the current state, then retry."
-        )
-
-
 def upsert_slide(
     presentation: Presentation,
     index: int,
     title: str,
     content: str,
-    expected_slide_count: int | None = None,
 ) -> tuple[Slide, str, int]:
     """Insert or replace a slide at *index*.
 
     * index < len(slides)  → replace in-place (id preserved).
     * index >= len(slides) → append.
-
-    expected_slide_count, if given, must match the current count or this
-    raises ValueError instead of guessing (see _check_expected_count).
 
     Returns (slide, action, actual_index) where action is 'replaced' or
     'appended'. actual_index is computed under the same lock as the
@@ -180,7 +135,6 @@ def upsert_slide(
     if index < 0:
         raise ValueError(f"Slide index must be >= 0, got {index}")
     with presentation.lock:
-        _check_expected_count(presentation, expected_slide_count)
         if index < len(presentation.slides):
             # Preserve the existing slide's id so the caller can detect a replace.
             slide = Slide(
@@ -213,15 +167,9 @@ def get_slide_by_index(presentation: Presentation, index: int) -> Slide:
 def delete_slide(
     presentation: Presentation,
     index: int,
-    expected_slide_count: int | None = None,
 ) -> Slide:
-    """Remove and return the slide at *index*; later slides shift down.
-
-    expected_slide_count, if given, must match the current count or this
-    raises ValueError instead of guessing (see _check_expected_count).
-    """
+    """Remove and return the slide at *index*; later slides shift down."""
     with presentation.lock:
-        _check_expected_count(presentation, expected_slide_count)
         if index < 0 or index >= len(presentation.slides):
             raise IndexError(f"Slide index {index} out of range (presentation has {len(presentation.slides)} slides)")
         return presentation.slides.pop(index)
@@ -232,14 +180,11 @@ def insert_slide(
     index: int,
     title: str,
     content: str,
-    expected_slide_count: int | None = None,
 ) -> tuple[Slide, int]:
     """Insert a new slide at *index*, shifting slides at/after it later.
 
     index >= len(slides) inserts at the end, consistent with
-    upsert_slide's append-on-overflow behavior. expected_slide_count, if
-    given, must match the current count or this raises ValueError instead
-    of guessing (see _check_expected_count).
+    upsert_slide's append-on-overflow behavior.
 
     Returns (slide, actual_index), computed under the same lock as the
     mutation for the same reason upsert_slide does.
@@ -247,7 +192,6 @@ def insert_slide(
     if index < 0:
         raise ValueError(f"Slide index must be >= 0, got {index}")
     with presentation.lock:
-        _check_expected_count(presentation, expected_slide_count)
         actual_index = min(index, len(presentation.slides))
         slide = Slide(id=uuid.uuid4().hex[:8], title=title, content=content)
         presentation.slides.insert(actual_index, slide)
@@ -293,14 +237,12 @@ def move_slide(
     presentation: Presentation,
     from_index: int,
     to_index: int,
-    expected_slide_count: int | None = None,
 ) -> tuple[Slide, int]:
     """Move a slide from from_index to to_index atomically under presentation lock.
 
     Returns (slide, final_to_index).
     """
     with presentation.lock:
-        _check_expected_count(presentation, expected_slide_count)
         num_slides = len(presentation.slides)
         if from_index < 0 or from_index >= num_slides:
             raise IndexError(f"from_index {from_index} out of range (slide count: {num_slides})")

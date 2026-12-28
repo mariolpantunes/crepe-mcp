@@ -18,7 +18,6 @@ import sqlite3
 import tempfile
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -474,15 +473,6 @@ class DocumentStore:
         with _LOCK:
             self.con.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)", (key, value))
             self.con.commit()
-
-    def update_state(self, key: str, change: Callable[[str | None], str]) -> str:
-        """Replace a state value by change(current value) in one locked step, so parallel tool calls lose no update."""
-        with _LOCK:
-            rows = self.con.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchall()
-            value = change(rows[0][0] if rows else None)
-            self.con.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)", (key, value))
-            self.con.commit()
-            return value
 
     def close(self) -> None:
         with _LOCK:

@@ -10,12 +10,11 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from crepe_mcp.reader.common import ReaderError
 from crepe_mcp.reader.pandoc_reader import PANDOC_TIMEOUT, pandoc_version, text_of
 
-MarkKind = Literal["insertion", "deletion", "comment"]
 TEXT_LIMIT = 400  # characters kept per mark
 
 

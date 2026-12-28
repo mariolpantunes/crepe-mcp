@@ -113,7 +113,7 @@ pinned `>=3.0,<5`), CREPE provides high-reliability agentic pair-authoring:
 
 - **Modular Context Efficiency**: Six independent sub-servers allow agents to mount only the tools required for a specific task, keeping LLM context windows lean and focused.
 - **Embedded Agent Instructions**: Initialization prompts inject strict Pandoc Markdown rules, preventing LaTeX syntax hallucinations and formatting errors.
-- **Deterministic Concurrency**: FIFO ticket locks and `expected_slide_count` guards prevent race conditions when agents spawn concurrent sub-agents to draft sections simultaneously.
+- **One thing at a time**: work runs in the server's own process, without worker pools; only the sources of `search` are asked together. A lock per deck or document keeps calls sent in the same turn apart.
 - **Live Inspectable Resources**: Real-time URIs (`presentation://{id}/source`, `document://{id}/config`) enable instant state inspection without tool-call overhead.
 - **Scaffolding Prompts**: Standard prompt templates (`academic_presentation`, `technical_report`, `spreadsheet_model`, `drawio_diagram`) bootstrap complex project structures.
 
@@ -142,7 +142,7 @@ Each tool is one task, not one API method: a call takes everything the step need
 Reads existing documents without any model, so an agent can work on a long file in small pieces. A file is read once into a store of pages, sections, paragraphs and numbered items (cached under the system temp folder, `CREPE_SCRATCH_BASE`).
 
 - `load`: title, parts of a PDF bundle, outline with pages, ids of figures, tables, equations and references, tracked-change counts of a DOCX, warnings.
-- `read`: pages, sections, items, search terms, page images and tracked changes, several at once; `save_to` writes a Markdown copy or a page image. PDF equations come as text and image.
+- `read`: pages, sections, items, search terms, page images and tracked changes, several at once; `save_to` also writes a Markdown copy or a page image. PDF equations come as text and image.
 - `unload`: deletes the extracted text and the memory of what was sent.
 - Formats: PDF through PyMuPDF; DOCX, ODT, RTF, EPUB, HTML, LaTeX, reStructuredText, Markdown, Org, Jupyter, PPTX, XLSX and CSV through pandoc. `CREPE_READER_ROOTS` can restrict the readable folders.
 
@@ -290,7 +290,7 @@ pre-commit install                                   # hooks mirror CI
 - ruff (`ruff check .` and `ruff format --check .`), basedpyright, vulture and pre-commit run from the system install; CI pins the same versions as `.github/workflows/main.yml`. Run `ruff format .` before committing.
 - The sdist carries `install.py` and `skills/`, so an unpacked sdist installs the servers and the skill like a clone; the wheel holds only the Python package and the `crepe-*` commands.
 - The pre-commit hook `venv matches CI` reinstalls the package into `./venv` (non-editable) before the checks, so the servers always run the code that passed them. Coverage has a floor that only goes up.
-- `skills/crepe/` is the agent skill (Agent Skills format); `./install.py --install` copies it to `~/.agents/skills/crepe/` and `--uninstall` removes it. `tests/agent_prompts/` holds smoke-test prompts for it. The repo's `.agents/` folder is local agent state (plans, local MCP configs) and is git-ignored.
+- `skills/crepe/` is the agent skill (Agent Skills format); `./install.py --install` copies it to `~/.agents/skills/crepe/` and `--uninstall` removes it. `tests/agent_prompts/run_goose.py` gives goose one task per server and checks the files and answers; run it after changing a tool or the skill. The repo's `.agents/` folder is local agent state (plans, local MCP configs) and is git-ignored.
 
 ---
 
@@ -303,6 +303,14 @@ pre-commit install                                   # hooks mirror CI
 ---
 
 ## Release notes
+
+### Unreleased
+
+- **Reader is faster**: tables are searched only on pages with a table caption, in one process; eight papers read in 12 s instead of 33 s, with the same result. Documents are read again once after the update.
+- **`read` with `save_to`** answers the other targets of the call too; they were dropped without a word.
+- **Section dividers** (`# Section Title` as the only content) need no slide title; `compile` refused them.
+- **LibreOffice conversions wait for each other**: two started together could end without a file.
+- **Internal**: the unserved `ops` servers, `doc_compiler`, `doc_exporter`, `inspect_drawio`, the worker processes, the ticket locks and `expected_slide_count` are removed; Python code that imported them must use the functions in `crepe_mcp.compiler`, `crepe_mcp.exporter` and the stores.
 
 ### 1.1.0
 

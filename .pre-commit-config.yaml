@@ -90,19 +90,16 @@ repos:
 
       - id: unittest
         name: unittest (tests)
-        entry: env PYTHONPATH=src venv/bin/python -m unittest discover -s tests -p "test_*.py"
+        entry: env PYTHONPATH=src venv/bin/python -m coverage run --source=crepe_mcp -m unittest discover -s tests
         language: system
         files: '(\.py$|^pyproject\.toml$)'
         pass_filenames: false
 
       - id: coverage
-        name: coverage (unittest, --fail-under)
-        # Same run as `unittest`, measured, kept separate so a coverage drop reads as a coverage
+        name: coverage (--fail-under)
+        # Reads what the `unittest` hook measured; kept separate so a coverage drop reads as a coverage
         # failure. The floor ratchets up only: never lower it to make a commit pass.
-        entry: >-
-          bash -c 'PYTHONPATH=src venv/bin/python -m coverage run --source=crepe_mcp
-          -m unittest discover -s tests -q && venv/bin/python -m coverage report
-          --fail-under=73'
+        entry: venv/bin/python -m coverage report --fail-under=84
         language: system
         files: '(\.py$|^pyproject\.toml$)'
         pass_filenames: false

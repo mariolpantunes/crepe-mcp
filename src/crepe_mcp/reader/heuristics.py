@@ -60,6 +60,3 @@ class Metrics:
 
     def smaller(self, size: float) -> bool:
         return size < self.body_size and not self.same_size(size, self.body_size)
-
-    def larger(self, size: float) -> bool:
-        return size > self.body_size and not self.same_size(size, self.body_size)
