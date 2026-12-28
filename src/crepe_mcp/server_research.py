@@ -1,8 +1,5 @@
 """CREPE — Research sub-server: search, fetch.
 
-The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
-served.
-
 Run as a standalone MCP server with venv/bin/crepe-research.
 
 Environment variables (all CREPE_ prefixed):
@@ -25,7 +22,16 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from crepe_mcp import research
+from crepe_mcp.research import (
+    academic_search,
+    arxiv_search,
+    browser_lifespan,
+    fetch_webpage,
+    openalex_search,
+    web_search,
+    wikipedia_read,
+    wikipedia_search,
+)
 from crepe_mcp.runner import run_server
 
 RESEARCH_INSTRUCTIONS = """\
@@ -36,81 +42,8 @@ CREPE Research Engine Guidelines:
 3. PDFs and local files are read with crepe-reader (load, then read).
 """
 
-mcp = FastMCP("crepe-research", instructions=RESEARCH_INSTRUCTIONS, lifespan=research.browser_lifespan)
-# The single operations behind the tools; not served. Tests call them directly.
-ops = FastMCP("crepe-research-ops")
+mcp = FastMCP("crepe-research", instructions=RESEARCH_INSTRUCTIONS, lifespan=browser_lifespan)
 
-
-@ops.tool
-def academic_search(query: str, limit: int = 5) -> dict:
-    """Search Semantic Scholar for academic papers. No API key required.
-
-    Returns up to `limit` results with title, link (open-access PDF preferred),
-    and truncated abstract (400 chars).
-    """
-    return research.academic_search(query, limit=limit)
-
-
-@ops.tool
-def openalex_search(query: str, limit: int = 5) -> dict:
-    """Search OpenAlex for scholarly works. No API key required (optional CREPE_OPENALEX_API_KEY).
-
-    Returns title, year, venue, DOI, citation count, link (open-access URL preferred)
-    and truncated abstract (400 chars). Use it for venue, citation and DOI metadata.
-    """
-    return research.openalex_search(query, limit=limit)
-
-
-@ops.tool
-def arxiv_search(query: str, limit: int = 5) -> dict:
-    """Search arXiv for preprints (AI, CS, Physics, Math). No API key required.
-
-    Returns title, publication date, PDF link, and summary.
-    """
-    return research.arxiv_search(query, limit=limit)
-
-
-@ops.tool
-def web_search(query: str, max_results: int = 5) -> dict:
-    """Search the web via the Tavily API.
-
-    Requires CREPE_TAVILY_API_KEY in the environment. Returns an empty result
-    with a warning field (not an error) if the key is absent, so the agent
-    can surface the message gracefully.
-    """
-    return research.web_search(query, max_results=max_results)
-
-
-@ops.tool
-def wikipedia_search(query: str, limit: int = 3) -> dict:
-    """Search Wikipedia and return matching article titles, URLs, and excerpts.
-
-    Pass the returned title to wikipedia_read to fetch the full article.
-    """
-    return research.wikipedia_search(query, limit=limit)
-
-
-@ops.tool
-def wikipedia_read(title: str, max_chars: int = 15000) -> dict:
-    """Fetch the full plain-text body of a Wikipedia article.
-
-    `title` should be the exact article title from wikipedia_search.
-    Content is truncated to `max_chars` characters (default 15 000).
-    """
-    return research.wikipedia_read(title, max_chars=max_chars)
-
-
-@ops.tool
-async def fetch_webpage(url: str, max_chars: int = 15000) -> dict:
-    """Extract readable plain text from an http/https HTML web page. Not for local
-    files or PDFs: those go to crepe-reader open_document. Uses the
-    shared Playwright browser (system Chromium at CREPE_HEADLESS_BROWSER_PATH)
-    when available, so JS-rendered pages are fully loaded. Falls back to
-    urllib + HTML stripping with a warning when no browser is configured."""
-    return await research.fetch_webpage(url, max_chars=max_chars)
-
-
-# --- the served tools ---
 
 Source = Literal["scholar", "openalex", "arxiv", "web", "wikipedia"]
 PAPER_SOURCES: tuple[Source, ...] = ("scholar", "openalex", "arxiv")

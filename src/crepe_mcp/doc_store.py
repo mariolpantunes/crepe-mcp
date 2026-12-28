@@ -139,7 +139,7 @@ def set_chapter(
     chapter_index: int,
     title: str,
     intro: str = "",
-) -> tuple[Chapter, str, int, list[str]]:
+) -> tuple[Chapter, str, int]:
     """Add or update a top-level chapter (# Chapter Title)."""
     if chapter_index < 0:
         raise ValueError(f"chapter_index must be >= 0, got {chapter_index}")
@@ -148,11 +148,11 @@ def set_chapter(
             ch = doc.chapters[chapter_index]
             ch.title = title
             ch.intro = intro
-            return ch, "replaced", chapter_index, []
+            return ch, "replaced", chapter_index
         else:
             ch = Chapter(id=uuid.uuid4().hex[:8], title=title, intro=intro)
             doc.chapters.append(ch)
-            return ch, "appended", len(doc.chapters) - 1, []
+            return ch, "appended", len(doc.chapters) - 1
 
 
 def set_section(
@@ -162,7 +162,7 @@ def set_section(
     title: str,
     content: str,
     level: int = 2,
-) -> tuple[Section, str, int, list[str]]:
+) -> tuple[Section, str, int]:
     """Add or update a section within a chapter."""
     if level not in (2, 3):
         raise ValueError(f"level must be 2 or 3, got {level}")
@@ -178,11 +178,11 @@ def set_section(
             sec.title = title
             sec.content = content
             sec.level = level
-            return sec, "replaced", section_index, []
+            return sec, "replaced", section_index
         else:
             sec = Section(id=uuid.uuid4().hex[:8], title=title, content=content, level=level)
             ch.sections.append(sec)
-            return sec, "appended", len(ch.sections) - 1, []
+            return sec, "appended", len(ch.sections) - 1
 
 
 def delete_chapter(doc: Document, chapter_index: int) -> Chapter:

@@ -32,14 +32,14 @@ def create_excel(
         ]
     """
     if not os.path.isabs(output_path):
-        return {"success": False, "error": f"output_path must be an absolute path, got {output_path!r}"}
+        raise ValueError(f"output_path must be an absolute path, got {output_path!r}")
 
     out_dir = os.path.dirname(output_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
 
     if os.path.exists(output_path) and not overwrite:
-        return {"success": False, "error": f"File already exists: {output_path!r}"}
+        raise ValueError(f"File already exists: {output_path!r}")
 
     wb = openpyxl.Workbook()
     if wb.active is not None:
@@ -94,7 +94,7 @@ def create_excel(
     try:
         wb.save(output_path)
     except Exception as exc:
-        return {"success": False, "error": f"Failed to save Excel file: {exc}"}
+        raise ValueError(f"Failed to save Excel file: {exc}") from exc
 
     return {
         "success": True,
@@ -108,14 +108,14 @@ def inspect_excel(input_path: str, max_rows: int = 100) -> dict:
     """Inspect an existing .xlsx file and return sheets, dimensions, cell values, and formulas."""
     max_rows = max(1, max_rows)
     if not os.path.isabs(input_path):
-        return {"success": False, "error": f"input_path must be an absolute path, got {input_path!r}"}
+        raise ValueError(f"input_path must be an absolute path, got {input_path!r}")
     if not os.path.isfile(input_path):
-        return {"success": False, "error": f"File not found: {input_path!r}"}
+        raise ValueError(f"File not found: {input_path!r}")
 
     try:
         wb = openpyxl.load_workbook(input_path, data_only=False)
     except Exception as exc:
-        return {"success": False, "error": f"Failed to load workbook: {exc}"}
+        raise ValueError(f"Failed to load workbook: {exc}") from exc
 
     sheet_data = []
     for sheet_name in wb.sheetnames:
@@ -155,17 +155,17 @@ def update_excel_sheet(
     """
 
     if not os.path.isabs(input_path):
-        return {"success": False, "error": f"input_path must be an absolute path, got {input_path!r}"}
+        raise ValueError(f"input_path must be an absolute path, got {input_path!r}")
     if not os.path.isfile(input_path):
-        return {"success": False, "error": f"File not found: {input_path!r}"}
+        raise ValueError(f"File not found: {input_path!r}")
 
     try:
         wb = openpyxl.load_workbook(input_path)
     except Exception as exc:
-        return {"success": False, "error": f"Failed to load workbook: {exc}"}
+        raise ValueError(f"Failed to load workbook: {exc}") from exc
 
     if sheet_name not in wb.sheetnames:
-        return {"success": False, "error": f"Sheet {sheet_name!r} not found in workbook. Available: {wb.sheetnames}"}
+        raise ValueError(f"Sheet {sheet_name!r} not found in workbook. Available: {wb.sheetnames}")
 
     ws = wb[sheet_name]
 
@@ -180,7 +180,7 @@ def update_excel_sheet(
 
         wb.save(input_path)
     except Exception as exc:
-        return {"success": False, "error": f"Failed to update workbook: {exc}"}
+        raise ValueError(f"Failed to update workbook: {exc}") from exc
 
     return {
         "success": True,
@@ -199,7 +199,7 @@ def markdown_table_to_excel(
     """Convert a GitHub Flavored Markdown table string into an Excel workbook."""
     lines = [line.strip() for line in markdown_table.strip().splitlines() if line.strip()]
     if not lines:
-        return {"success": False, "error": "Empty Markdown table input"}
+        raise ValueError("Empty Markdown table input")
 
     parsed_rows = []
     for line in lines:
@@ -210,7 +210,7 @@ def markdown_table_to_excel(
         parsed_rows.append(cells)
 
     if not parsed_rows:
-        return {"success": False, "error": "No valid table rows found"}
+        raise ValueError("No valid table rows found")
 
     headers = parsed_rows[0]
     data_rows = parsed_rows[1:]

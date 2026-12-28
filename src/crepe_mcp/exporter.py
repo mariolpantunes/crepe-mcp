@@ -17,11 +17,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic
 
+import pymupdf
 
-def _find_libreoffice() -> list[str] | None:
+from crepe_mcp.render_worker import render_pages
+
+try:
+    import fcntl
+except ImportError:  # not a POSIX system
+    fcntl = None
+
+
+def find_libreoffice() -> list[str] | None:
     """Return the command prefix to invoke LibreOffice headless, or None.
 
     Checks (in order): CREPE_LIBREOFFICE_PATH override, `soffice`/`libreoffice`
@@ -69,9 +80,21 @@ def _find_libreoffice() -> list[str] | None:
     return None
 
 
-def _office_convert(cmd_prefix: list[str], source: str, output_dir: str, target: str, timeout: int = 120) -> str:
+@contextmanager
+def _one_libreoffice_at_a_time() -> Iterator[None]:
+    """Wait for the conversions of other processes: LibreOffice instances that start together end without an error
+    and without a file, even with a profile each."""
+    if fcntl is None:
+        yield
+        return
+    with open(Path(tempfile.gettempdir()) / f"crepe_libreoffice_{os.getuid()}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def office_convert(cmd_prefix: list[str], source: str, output_dir: str, target: str, timeout: int = 120) -> str:
     """Convert an Office file to `<output_dir>/<name>.<target>` (pdf, docx, xlsx, ...) with LibreOffice headless."""
-    with tempfile.TemporaryDirectory(prefix="crepe_lo_") as profile_dir:
+    with _one_libreoffice_at_a_time(), tempfile.TemporaryDirectory(prefix="crepe_lo_") as profile_dir:
         # -env:UserInstallation isolates this invocation from any running LibreOffice instance or leftover lock
         cmd = cmd_prefix + [
             f"-env:UserInstallation=file://{profile_dir}",
@@ -96,12 +119,12 @@ def _office_convert(cmd_prefix: list[str], source: str, output_dir: str, target:
     return converted
 
 
-def _office_to_pdf(cmd_prefix: list[str], source: str, output_dir: str, timeout: int = 120) -> str:
+def office_to_pdf(cmd_prefix: list[str], source: str, output_dir: str, timeout: int = 120) -> str:
     """Convert an Office file (PPTX, DOCX, ODT, ...) to `<output_dir>/<name>.pdf` with LibreOffice headless."""
-    return _office_convert(cmd_prefix, source, output_dir, "pdf", timeout)
+    return office_convert(cmd_prefix, source, output_dir, "pdf", timeout)
 
 
-def _render_office_to_pngs(
+def render_office_to_pngs(
     cmd_prefix: list[str],
     pptx_path: str,
     output_dir: str,
@@ -109,18 +132,11 @@ def _render_office_to_pngs(
     timeout: int = 120,
 ) -> list[str]:
     """Convert an Office file (PPTX or DOCX) → PDF via LibreOffice headless, then rasterize with pymupdf."""
-    pdf_path = _office_to_pdf(cmd_prefix, pptx_path, output_dir, timeout)
+    pdf_path = office_to_pdf(cmd_prefix, pptx_path, output_dir, timeout)
     try:
         return render_pdf_to_pngs(pdf_path, output_dir, dpi=dpi)
     finally:
         os.remove(pdf_path)
-
-
-# Public aliases — use these in preference to private names.
-render_via_libreoffice = _render_office_to_pngs
-office_to_pdf = _office_to_pdf
-office_convert = _office_convert
-find_libreoffice = _find_libreoffice
 
 
 RENDER_PARALLEL_MIN_PAGES = 4  # fewer pages are faster in one process than the workers' start-up
@@ -168,19 +184,12 @@ def render_pdf_to_pngs(
     dpi: int = 150,
 ) -> list[str]:
     """Render every page of a PDF to a numbered PNG sequence via pymupdf (long PDFs in worker processes)."""
-    try:
-        import pymupdf
-    except ImportError as exc:
-        raise ImportError("pymupdf is not installed. Run: pip install pymupdf") from exc
-
     Path(output_dir).mkdir(parents=True, exist_ok=True)
     with pymupdf.open(pdf_path) as doc:
         count = len(doc)
     expected = [os.path.join(output_dir, f"slide_{number:03d}.png") for number in range(1, count + 1)]
     if _render_in_workers(pdf_path, output_dir, dpi, count) and all(os.path.isfile(path) for path in expected):
         return expected
-    from crepe_mcp.render_worker import render_pages
-
     return render_pages(pdf_path, output_dir, dpi, list(range(1, count + 1)))
 
 
@@ -197,12 +206,27 @@ def render_pptx_to_pngs(
     Returns (png_files, converter).
     """
     Path(output_dir).mkdir(parents=True, exist_ok=True)
-    cmd = _find_libreoffice()
+    cmd = find_libreoffice()
     if cmd is None:
         raise RuntimeError(
             "LibreOffice is required to render PPTX slides (install via your "
             "package manager, e.g. libreoffice-impress, the macOS app bundle, or "
             "`flatpak install flathub org.libreoffice.LibreOffice`)."
         )
-    png_files = _render_office_to_pngs(cmd, pptx_path, output_dir, dpi)
+    png_files = render_office_to_pngs(cmd, pptx_path, output_dir, dpi)
     return png_files, "libreoffice"
+
+
+def render_document_as_pngs(artifact_path: str, output_dir: str, dpi: int = 150) -> tuple[list[str], str]:
+    """Render every page of a PDF or DOCX to a numbered PNG sequence. Returns (png_files, converter)."""
+    if not os.path.isfile(artifact_path):
+        raise FileNotFoundError(f"Artifact not found: {artifact_path!r}")
+    suffix = os.path.splitext(artifact_path)[1].lower()
+    if suffix == ".pdf":
+        return render_pdf_to_pngs(artifact_path, output_dir, dpi=dpi), "pymupdf"
+    if suffix not in (".docx", ".doc"):
+        raise ValueError(f"Unsupported document artifact extension {suffix!r}; expected .pdf or .docx")
+    command = find_libreoffice()
+    if command is None:
+        raise RuntimeError("LibreOffice is required to render DOCX documents to PNGs.")
+    return render_office_to_pngs(command, artifact_path, output_dir, dpi=dpi), "libreoffice"

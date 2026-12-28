@@ -13,7 +13,7 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 from crepe_mcp.doc_store import new_document
-from crepe_mcp.exporter import _render_office_to_pngs
+from crepe_mcp.exporter import render_office_to_pngs
 from crepe_mcp.server_diagrams import (
     drawio_diagram_prompt,
 )
@@ -125,7 +125,7 @@ class TestLibreOfficeProfileIsolation(unittest.TestCase):
         mock_run.return_value = MagicMock(returncode=0, stderr="")
 
         with patch("crepe_mcp.exporter.render_pdf_to_pngs", return_value=["/tmp/slide_001.png"]):
-            _render_office_to_pngs(["soffice"], "/tmp/sample.pptx", "/tmp/out", dpi=100)
+            render_office_to_pngs(["soffice"], "/tmp/sample.pptx", "/tmp/out", dpi=100)
 
         self.assertTrue(mock_run.called)
         cmd = mock_run.call_args[0][0]

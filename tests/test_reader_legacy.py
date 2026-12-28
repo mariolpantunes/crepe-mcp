@@ -50,21 +50,21 @@ class TestLegacyOffice(ReaderTestCase):
 
     def test_doc_is_read_as_docx_and_says_so(self):
         path = str(self.tmp_path / "old.doc")
-        info = data("open_document", path=path)
+        info = data("load", path=path)
         self.assertEqual((info["file"], info["format"], info["converted_from"]), ("old.doc", "docx", ".doc"))
         self.assertEqual(info["title"], "Old report")
         self.assertIn("We sort things", data("read_section", path=path, heading="Method"))
         self.assertEqual(self.calls, [(".doc", "docx")], "converted once, then served from the store")
 
     def test_ppt_is_read_as_pptx(self):
-        info = data("open_document", path=str(self.tmp_path / "old.ppt"))
+        info = data("load", path=str(self.tmp_path / "old.ppt"))
         self.assertEqual((info["format"], info["converted_from"]), ("pptx", ".ppt"))
         self.assertIn("First slide", " ".join(info["outline"]))
 
     def test_without_libreoffice_the_error_says_how_to_fix_it(self):
         with mock.patch("crepe_mcp.reader.legacy.find_libreoffice", return_value=None):
             with self.assertRaises(ToolError) as caught:
-                call("open_document", path=str(self.tmp_path / "old.doc"))
+                call("load", path=str(self.tmp_path / "old.doc"))
         self.assertIn("LibreOffice", str(caught.exception))
         self.assertIn("docx", str(caught.exception))
 
@@ -79,7 +79,7 @@ class TestRealLibreOffice(ReaderTestCase):
             subprocess.run(["pandoc", str(source), "-o", str(modern)], check=True, capture_output=True)
             legacy = Path(office_convert(find_libreoffice(), str(modern), str(self.tmp_path), suffix[1:], timeout=300))
             with self.subTest(suffix=suffix):
-                info = data("open_document", path=str(legacy))
+                info = data("load", path=str(legacy))
                 self.assertEqual((info["format"], info["converted_from"]), (fmt, suffix))
                 self.assertTrue(any(word in " ".join(info["outline"]) for word in ("Method", "First slide")))
 

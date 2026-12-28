@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from crepe_mcp.drawio import read_drawio_bytes as _read_drawio_bytes
 from crepe_mcp.drawio import try_decode_compressed as _try_decode_compressed
+from crepe_mcp.renderer import is_section_divider
 
 if TYPE_CHECKING:
     from crepe_mcp.doc_store import Document
@@ -332,7 +333,7 @@ def lint_presentation_content(
 
     checked = _check_many([(slides[i][1], {"slide_index": i}) for i in target_range], workdir)
     for i, found in zip(target_range, checked, strict=True):
-        if not slides[i][0].strip():
+        if not slides[i][0].strip() and not is_section_divider(slides[i][1]):
             issues.append(
                 Issue(
                     type="missing_title",

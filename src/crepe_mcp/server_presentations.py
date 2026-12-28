@@ -1,8 +1,5 @@
 """CREPE — Presentations sub-server: build, compile, presentations.
 
-The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
-served.
-
 Run as a standalone MCP server with venv/bin/crepe-presentations.
 
 Environment variables (all CREPE_ prefixed):
@@ -12,52 +9,19 @@ Environment variables (all CREPE_ prefixed):
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
 
-from crepe_mcp import linter as _linter
-from crepe_mcp.compiler import CompileError, compile_to_pdf, compile_to_pptx
+from crepe_mcp import linter, store
+from crepe_mcp.compiler import compile_to_pdf, compile_to_pptx
 from crepe_mcp.exporter import render_pdf_to_pngs, render_pptx_to_pngs
-from crepe_mcp.flow import apply_edits, confirmed, done, need
+from crepe_mcp.flow import agent_errors, apply_edits, confirmed, need
 from crepe_mcp.renderer import build_config_yaml, build_slides_markdown, parse_slides_markdown
 from crepe_mcp.runner import run_server
-from crepe_mcp.store import (
-    delete_presentation as _delete_pres,
-)
-from crepe_mcp.store import (
-    delete_slide as _delete_slide,
-)
-from crepe_mcp.store import (
-    duplicate_presentation as _duplicate_pres,
-)
-from crepe_mcp.store import (
-    get_presentation as _get_pres,
-)
-from crepe_mcp.store import (
-    get_slide_by_index as _get_slide,
-)
-from crepe_mcp.store import (
-    insert_slide as _insert_slide,
-)
-from crepe_mcp.store import (
-    list_presentations as _list_pres,
-)
-from crepe_mcp.store import (
-    move_slide as _move_slide,
-)
-from crepe_mcp.store import (
-    new_presentation,
-    upsert_slide,
-)
-from crepe_mcp.store import (
-    replace_all_slides as _replace_all_slides,
-)
-from crepe_mcp.store import (
-    update_metadata as _update_metadata,
-)
 
 PRESENTATION_INSTRUCTIONS = """\
 CREPE Presentations Engine Guidelines:
@@ -70,14 +34,12 @@ CREPE Presentations Engine Guidelines:
 """
 
 mcp = FastMCP("crepe-presentations", instructions=PRESENTATION_INSTRUCTIONS)
-# The single operations behind the tools; not served. Tests call them directly.
-ops = FastMCP("crepe-presentations-ops")
 
 
 @mcp.resource("presentation://{presentation_id}/source")
 def get_presentation_markdown_resource(presentation_id: str) -> str:
     """Return the live Pandoc Markdown source for the specified presentation."""
-    pres = _get_pres(presentation_id)
+    pres = store.get_presentation(presentation_id)
     with pres.lock:
         return build_slides_markdown(pres)
 
@@ -85,7 +47,7 @@ def get_presentation_markdown_resource(presentation_id: str) -> str:
 @mcp.resource("presentation://{presentation_id}/config")
 def get_presentation_config_resource(presentation_id: str) -> str:
     """Return the live YAML configuration for the specified presentation."""
-    pres = _get_pres(presentation_id)
+    pres = store.get_presentation(presentation_id)
     with pres.lock:
         return build_config_yaml(pres)
 
@@ -106,488 +68,94 @@ def academic_presentation_prompt(
     )
 
 
-@ops.tool
-def create_presentation(
-    title: str,
-    subtitle: str = "",
-    author: str = "Mário Antunes",
-    institute: str = "Universidade de Aveiro",
-    date: str = "2026",
-) -> dict:
-    """Create a new, empty presentation; returns presentation_id, required by
-    every other Group-A tool. All title-slide metadata is set here: title,
-    optional subtitle, author, institute, date."""
-    pres = new_presentation(
-        title=title,
-        subtitle=subtitle,
-        author=author,
-        institute=institute,
-        date=date,
-    )
-    return {"presentation_id": pres.id, "metadata": vars(pres.metadata)}
-
-
-@ops.tool
-def get_presentation(presentation_id: str) -> dict:
-    """Return a presentation's metadata, ordered slide list (index, id,
-    title, 200-char content preview), and which compiled artifacts exist."""
-    try:
-        pres = _get_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
+def _describe(pres: store.Presentation) -> dict[str, Any]:
+    """Metadata, slides (index, id, title and the start of the content) and the files written so far."""
     with pres.lock:
         slides = [
             {
-                "index": i,
-                "id": s.id,
-                "title": s.title,
-                "content_preview": s.content[:200] + ("\u2026" if len(s.content) > 200 else ""),
+                "index": index,
+                "id": slide.id,
+                "title": slide.title,
+                "content_preview": slide.content[:200] + ("\u2026" if len(slide.content) > 200 else ""),
             }
-            for i, s in enumerate(pres.slides)
+            for index, slide in enumerate(pres.slides)
         ]
-        artifact_keys = list(pres.artifacts.keys())
-        meta = dict(vars(pres.metadata))
-    return {
-        "presentation_id": presentation_id,
-        "metadata": meta,
-        "slide_count": len(slides),
-        "slides": slides,
-        "artifacts": artifact_keys,
-    }
+        return {
+            "presentation_id": pres.id,
+            "metadata": dict(vars(pres.metadata)),
+            "slide_count": len(slides),
+            "slides": slides,
+            "artifacts": list(pres.artifacts),
+        }
 
 
-@ops.tool
-def get_slide(presentation_id: str, slide_index: int) -> dict:
-    """Return the full content of a single slide by its zero-based index."""
-    try:
-        pres = _get_pres(presentation_id)
-        slide = _get_slide(pres, slide_index)
-    except (ValueError, IndexError) as exc:
-        return {"success": False, "error": str(exc)}
-
+def _describe_slide(pres: store.Presentation, index: int) -> dict[str, Any]:
+    slide = store.get_slide_by_index(pres, index)
     return {
         "success": True,
-        "presentation_id": presentation_id,
-        "index": slide_index,
+        "presentation_id": pres.id,
+        "index": index,
         "id": slide.id,
         "title": slide.title,
         "content": slide.content,
     }
 
 
-@ops.tool
-def set_slide(
-    presentation_id: str,
-    index: int,
-    title: str,
-    content: str,
-    insert: bool = False,
-    expected_slide_count: int | None = None,
-) -> dict:
-    """Add, replace, or insert a slide.
-
-    insert=False (default): index < slide count -> replace in place;
-    index >= slide count -> append.
-    insert=True: inserts at index, shifting that slide and everything after
-    it later (index >= slide count still appends). Combine with
-    delete_slide to move a slide to a new position.
-
-    `content` is raw Pandoc Markdown. Always use standard Markdown image tags
-    `![](path)` instead of raw LaTeX `\\includegraphics` to guarantee compatibility
-    with both PDF and PPTX targets.
-
-    Exact syntax for Beamer/PPTX conventions:
-      Incremental bullets : > - item
-      Section divider      : content is ONLY "# Section Title", nothing else
-      Two-column layout    :
-        :::: {.columns}
-        ::: {.column width="50%"}
-        Left
-        :::
-        ::: {.column width="50%"}
-        Right
-        :::
-        ::::
-
-    expected_slide_count : optional. Stale-state check for concurrent calls.
-    """
-
-    try:
-        pres = _get_pres(presentation_id)
-        if insert:
-            slide, actual_index, warnings = _insert_slide(pres, index, title, content, expected_slide_count)
-            action = "inserted"
-        else:
-            slide, action, actual_index, warnings = upsert_slide(pres, index, title, content, expected_slide_count)
-    except (ValueError, IndexError) as exc:
-        return {"success": False, "error": str(exc)}
-
-    with pres.lock:
-        slide_count = len(pres.slides)
-    res = {
-        "success": True,
-        "presentation_id": presentation_id,
-        "action": action,
-        "index": actual_index,
-        "id": slide.id,
-        "title": slide.title,
-        "slide_count": slide_count,
-    }
-    if warnings:
-        res["warnings"] = warnings
-    return res
-
-
-@ops.tool
-def delete_slide(
-    presentation_id: str,
-    index: int,
-    expected_slide_count: int | None = None,
-) -> dict:
-    """Remove a slide by index. Slides after it shift down by one.
-
-    expected_slide_count : optional, same stale-state guard as set_slide.
-    """
-    try:
-        pres = _get_pres(presentation_id)
-        slide = _delete_slide(pres, index, expected_slide_count)
-    except (ValueError, IndexError) as exc:
-        return {"success": False, "error": str(exc)}
-
-    with pres.lock:
-        slide_count = len(pres.slides)
-    return {
-        "success": True,
-        "presentation_id": presentation_id,
-        "deleted_id": slide.id,
-        "deleted_title": slide.title,
-        "slide_count": slide_count,
-    }
-
-
-@ops.tool
-def move_slide(
-    presentation_id: str,
-    from_index: int,
-    to_index: int,
-    expected_slide_count: int | None = None,
-) -> dict:
-    """Move a slide from from_index to to_index atomically."""
-    try:
-        pres = _get_pres(presentation_id)
-        slide, actual_to = _move_slide(pres, from_index, to_index, expected_slide_count)
-    except (ValueError, IndexError) as exc:
-        return {"success": False, "error": str(exc)}
-
-    with pres.lock:
-        slide_count = len(pres.slides)
-    return {
-        "success": True,
-        "presentation_id": presentation_id,
-        "moved_id": slide.id,
-        "from_index": from_index,
-        "to_index": actual_to,
-        "slide_count": slide_count,
-    }
-
-
-@ops.tool
-def duplicate_presentation(
-    presentation_id: str,
-    title_suffix: str = " (Copy)",
-) -> dict:
-    """Clone an existing presentation into a new presentation instance."""
-    try:
-        new_pres = _duplicate_pres(presentation_id, title_suffix=title_suffix)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    return {
-        "success": True,
-        "original_id": presentation_id,
-        "new_presentation_id": new_pres.id,
-        "metadata": vars(new_pres.metadata),
-        "slide_count": len(new_pres.slides),
-    }
-
-
-@ops.tool
-def update_presentation_metadata(
-    presentation_id: str,
-    title: str | None = None,
-    subtitle: str | None = None,
-    author: str | None = None,
-    institute: str | None = None,
-    date: str | None = None,
-) -> dict:
-    """Update title-slide metadata (title/subtitle/author/institute/date)
-    on an existing presentation. Only fields given a value are changed."""
-    try:
-        pres = _get_pres(presentation_id)
-        metadata = _update_metadata(
-            pres,
-            title=title,
-            subtitle=subtitle,
-            author=author,
-            institute=institute,
-            date=date,
-        )
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    return {
-        "success": True,
-        "presentation_id": presentation_id,
-        "metadata": vars(metadata),
-    }
-
-
-@ops.tool
-def list_presentations() -> dict:
-    """List every presentation currently held in memory."""
+def _list() -> dict[str, Any]:
     presentations = []
-    for pres in _list_pres():
+    for pres in store.list_presentations():
         with pres.lock:
             presentations.append(
                 {
                     "presentation_id": pres.id,
                     "title": pres.metadata.title,
                     "slide_count": len(pres.slides),
-                    "artifacts": list(pres.artifacts.keys()),
+                    "artifacts": list(pres.artifacts),
                 }
             )
     return {"presentations": presentations}
 
 
-@ops.tool
-def export_presentation_source(
-    presentation_id: str,
-    output_dir: str | None = None,
-    theme: str = "moloch",
-    highlight_style: str = "tango",
-) -> dict:
-    """Return the pandoc source (slides Markdown + config.yml) this
-    presentation compiles from.
-
-    output_dir : if given (absolute path), also writes slides.md/config.yml
-    there. theme/highlight_style : same meaning as compile_presentation.
-    """
-    try:
-        pres = _get_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
+def _export_source(pres: store.Presentation, output_dir: str | None) -> dict[str, Any]:
+    """The pandoc source (slides Markdown and config.yml), also written to output_dir when given."""
     with pres.lock:
-        markdown = build_slides_markdown(pres)
-        config_yaml = build_config_yaml(pres, theme=theme, highlight_style=highlight_style)
-
-    result: dict = {
-        "success": True,
-        "presentation_id": presentation_id,
-        "markdown": markdown,
-        "config_yaml": config_yaml,
-    }
-
+        markdown, config = build_slides_markdown(pres), build_config_yaml(pres)
+    reply = {"success": True, "presentation_id": pres.id, "markdown": markdown, "config_yaml": config}
     if output_dir is not None:
-        if not os.path.isabs(output_dir):
-            return {"success": False, "error": f"output_dir must be an absolute path, got {output_dir!r}"}
-        os.makedirs(output_dir, exist_ok=True)
-        slides_path = os.path.join(output_dir, "slides.md")
-        config_path = os.path.join(output_dir, "config.yml")
-        with open(slides_path, "w", encoding="utf-8") as f:
-            f.write(markdown)
-        with open(config_path, "w", encoding="utf-8") as f:
-            f.write(config_yaml)
-        result["slides_path"] = slides_path
-        result["config_path"] = config_path
-
-    return result
+        folder = Path(output_dir)
+        if not folder.is_absolute():
+            raise ValueError(f"output_dir must be an absolute path, got {output_dir!r}")
+        folder.mkdir(parents=True, exist_ok=True)
+        slides_path, config_path = folder / "slides.md", folder / "config.yml"
+        slides_path.write_text(markdown, encoding="utf-8")
+        config_path.write_text(config, encoding="utf-8")
+        reply |= {"slides_path": str(slides_path), "config_path": str(config_path)}
+    return reply
 
 
-@ops.tool
-def import_presentation_source(
-    presentation_id: str,
-    markdown: str | None = None,
-    source_path: str | None = None,
-) -> dict:
-    """Replace a presentation's slides by parsing pandoc slide Markdown.
-    Splits on '##' (slide) and bare '#' (section-divider) headings,
-    ignoring '#' inside fenced code blocks.
+def _source_text(markdown: str | None, source_path: str | None) -> str:
+    """The Markdown given inline or as the path of a file."""
+    if markdown is not None and source_path is None:
+        return markdown
+    if markdown is not None or source_path is None:
+        raise ValueError("Pass exactly one of markdown or source_path.")
+    path = Path(source_path)
+    if not path.is_absolute():
+        raise ValueError(f"source_path must be an absolute path, got {source_path!r}")
+    if not path.is_file():
+        raise ValueError(f"source_path not found: {source_path!r}")
+    return path.read_text(encoding="utf-8")
 
-    presentation_id must already exist. Every slide it currently has is
-    replaced; metadata is untouched. Exactly one of markdown (inline
-    content) or source_path (absolute path to a .md file) must be given.
-    """
-    if (markdown is None) == (source_path is None):
-        return {"success": False, "error": "Pass exactly one of markdown or source_path."}
+
+def _render(output_path: str, format: str) -> list[str]:
+    """PNG files of the slides of a compiled deck, in the folder '<output_path>.slides'."""
+    folder = f"{output_path}.slides"
     try:
-        pres = _get_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    if source_path is not None:
-        if not os.path.isabs(source_path):
-            return {"success": False, "error": f"source_path must be an absolute path, got {source_path!r}"}
-        if not os.path.isfile(source_path):
-            return {"success": False, "error": f"source_path not found: {source_path!r}"}
-        with open(source_path, encoding="utf-8") as f:
-            markdown = f.read()
-    if markdown is None:
-        return {"success": False, "error": "Internal error: markdown is None after source check."}
-
-    try:
-        parsed = parse_slides_markdown(markdown)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    slide_count = _replace_all_slides(pres, parsed)
-
-    return {
-        "success": True,
-        "presentation_id": presentation_id,
-        "slide_count": slide_count,
-    }
-
-
-@ops.tool
-def compile_presentation(
-    presentation_id: str,
-    output_path: str,
-    output_format: str,
-    theme: str = "moloch",
-    highlight_style: str = "tango",
-    reference_doc: str | None = None,
-) -> dict:
-    """Compile the in-memory presentation to PDF or PPTX, writing directly
-    to output_path (absolute). Call render_slides_as_pngs afterwards to
-    validate visually.
-
-    output_format : 'pdf' (Beamer/lualatex) or 'pptx' (PowerPoint).
-    theme  : any Beamer theme name installed on this system (PDF only),
-    default 'moloch'.
-    highlight_style : code highlight style, default 'tango'.
-    reference_doc   : path to a .pptx template (PPTX only, optional).
-    """
-    if output_format not in ("pdf", "pptx"):
-        return {"success": False, "error": f"output_format must be 'pdf' or 'pptx', got {output_format!r}"}
-    if not os.path.isabs(output_path):
-        return {"success": False, "error": f"output_path must be an absolute path, got {output_path!r}"}
-    try:
-        pres = _get_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    try:
-        if output_format == "pdf":
-            compile_to_pdf(pres, output_path, theme=theme, highlight_style=highlight_style)
-        else:
-            compile_to_pptx(
-                pres, output_path, reference_doc=reference_doc, theme=theme, highlight_style=highlight_style
-            )
-    except CompileError as exc:
-        return {"success": False, "error": str(exc)}
-
-    if not os.path.isfile(output_path):
-        return {"success": False, "error": "Output file was not created by pandoc."}
-
-    with pres.lock:
-        pres.artifacts[output_format] = output_path
-    return {
-        "success": True,
-        "presentation_id": presentation_id,
-        "output_format": output_format,
-        "output_path": output_path,
-        "size_bytes": os.path.getsize(output_path),
-    }
-
-
-@ops.tool
-def render_slides_as_pngs(
-    presentation_id: str,
-    output_format: str,
-    output_dir: str | None = None,
-    dpi: int = 150,
-) -> dict:
-    """Convert a compiled artifact to a numbered PNG sequence for visual
-    validation. output_format must match a previously compiled artifact."""
-    if output_format not in ("pdf", "pptx"):
-        return {"success": False, "error": f"output_format must be 'pdf' or 'pptx', got {output_format!r}"}
-    try:
-        pres = _get_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    with pres.lock:
-        artifact_path = pres.artifacts.get(output_format)
-    if not artifact_path:
-        return {
-            "success": False,
-            "error": (f"No '{output_format}' artifact found for {presentation_id!r}. Compile it in that format first."),
-        }
-    if not os.path.isfile(artifact_path):
-        return {"success": False, "error": f"Artifact missing on disk: {artifact_path!r}"}
-
-    if output_dir is None:
-        output_dir = artifact_path + ".slides"
-
-    try:
-        if output_format == "pdf":
-            png_files = render_pdf_to_pngs(artifact_path, output_dir, dpi=dpi)
-            converter = "pymupdf"
-        else:
-            png_files, converter = render_pptx_to_pngs(artifact_path, output_dir, dpi=dpi)
-    except ImportError as exc:
-        return {"success": False, "error": str(exc)}
-    except Exception as exc:
-        return {"success": False, "error": f"Rendering failed: {exc}"}
-
-    return {
-        "success": True,
-        "presentation_id": presentation_id,
-        "output_format": output_format,
-        "png_dir": output_dir,
-        "png_files": png_files,
-        "page_count": len(png_files),
-        "dpi": dpi,
-        "converter": converter,
-    }
-
-
-@ops.tool
-def cleanup_presentation(presentation_id: str) -> dict:
-    """Delete a presentation's in-memory state and on-disk scratch dir."""
-    try:
-        _delete_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-    return {"success": True, "presentation_id": presentation_id}
-
-
-@ops.tool
-def lint_presentation(
-    presentation_id: str,
-    slide_index: int | None = None,
-) -> dict:
-    """Validate slide content without compiling. Call before compile_presentation.
-
-    Checks for forbidden LaTeX, broken image paths, and pandoc parse errors.
-    slide_index: if given, checks only that slide; otherwise checks all slides.
-    Returns {valid, slide_count, issues: [{type, message, line, slide_index}]}.
-    """
-    try:
-        pres = _get_pres(presentation_id)
-    except ValueError as exc:
-        return {"success": False, "error": str(exc)}
-
-    report = _linter.lint_presentation_content(pres, slide_index=slide_index)
-    result = report.to_dict()
-    result["presentation_id"] = presentation_id
-    result["slide_count"] = len(pres.slides)
-    return result
-
-
-# --- the served tools ---
+        return (
+            render_pdf_to_pngs(output_path, folder) if format == "pdf" else render_pptx_to_pngs(output_path, folder)[0]
+        )
+    except Exception as error:
+        raise RuntimeError(f"{output_path} was written, but its previews failed: {error}") from error
 
 
 class Meta(BaseModel):
@@ -621,7 +189,20 @@ def _check_edit(number: int, edit: SlideEdit) -> None:
         raise ToolError(f"Edit {number} ({edit.op}) needs {', '.join(missing)}. Nothing was changed.")
 
 
+def _apply_edit(pres: store.Presentation, edit: SlideEdit) -> None:
+    match edit.op:
+        case "delete":
+            store.delete_slide(pres, edit.index)
+        case "move":
+            store.move_slide(pres, edit.index, edit.to or 0)
+        case "insert":
+            store.insert_slide(pres, edit.index, edit.title or "", edit.content or "")
+        case "set":
+            store.upsert_slide(pres, edit.index, edit.title or "", edit.content or "")
+
+
 @mcp.tool
+@agent_errors
 def build(
     presentation_id: Annotated[str | None, Field(description="Omit to create a presentation.")] = None,
     meta: Annotated[Meta | None, Field(description="Title and authors; they make the title page.")] = None,
@@ -635,31 +216,26 @@ def build(
     for number, edit in enumerate(edits or []):
         _check_edit(number, edit)
     given = meta.model_dump(exclude_none=True) if meta else {}
-    key: str = presentation_id or create_presentation(**{"title": "Untitled", **given})["presentation_id"]
-    if presentation_id is not None and given:
-        done(update_presentation_metadata(key, **given))
+    if presentation_id is None:
+        pres = store.new_presentation(**{"title": "Untitled", **given})
+    else:
+        pres = store.get_presentation(presentation_id)
+        store.update_metadata(pres, **given)
     if markdown is not None or source_path is not None:
-        done(import_presentation_source(key, markdown, source_path))
-
-    def apply(edit: SlideEdit) -> dict[str, Any]:
-        if edit.op == "delete":
-            return delete_slide(key, edit.index)
-        if edit.op == "move":
-            return move_slide(key, edit.index, edit.to or 0)
-        return set_slide(key, edit.index, edit.title or "", edit.content or "", insert=edit.op == "insert")
-
-    results = apply_edits(edits or [], apply)
-    results += [done(set_slide(key, 1_000_000, slide.title, slide.content)) for slide in slides or []]
-    shown = done(get_presentation(key))
-    reply: dict[str, Any] = {"presentation_id": key, "applied": len(results), "slides": shown["slides"]}
-    warnings = [w for result in results for w in result.get("warnings", [])]
-    if warnings:
-        reply["warnings"] = warnings
-    reply["next"] = "compile(presentation_id, output_path=...)"
-    return reply
+        store.replace_all_slides(pres, parse_slides_markdown(_source_text(markdown, source_path)))
+    apply_edits(edits or [], lambda edit: _apply_edit(pres, edit))
+    for slide in slides or []:
+        store.append_slide(pres, slide.title, slide.content)
+    return {
+        "presentation_id": pres.id,
+        "applied": len(edits or []) + len(slides or []),
+        "slides": _describe(pres)["slides"],
+        "next": "compile(presentation_id, output_path=...)",
+    }
 
 
 @mcp.tool(name="compile")
+@agent_errors
 def compile_tool(
     presentation_id: str,
     output_path: Annotated[str | None, Field(description="Absolute file to write; omit to only check.")] = None,
@@ -670,18 +246,32 @@ def compile_tool(
     reference_doc: str | None = None,
 ) -> dict[str, Any]:
     """Check a presentation and write it as PDF or PPTX. Content problems stop the build and are listed."""
-    report = done(lint_presentation(presentation_id))
-    if not report.get("valid", True):
-        raise ToolError(f"Not compiled, fix these with build first: {report.get('issues')}")
+    pres = store.get_presentation(presentation_id)
+    report = linter.lint_presentation_content(pres).to_dict()
+    if not report["valid"]:
+        raise ToolError(f"Not compiled, fix these with build first: {report['issues']}")
     if output_path is None:
         return {"valid": True, "compiled": False}
-    reply = done(compile_presentation(presentation_id, output_path, format, theme, highlight_style, reference_doc))
+    if format == "pdf":
+        compile_to_pdf(pres, output_path, theme=theme, highlight_style=highlight_style)
+    else:
+        compile_to_pptx(pres, output_path, reference_doc=reference_doc)
+    with pres.lock:
+        pres.artifacts[format] = output_path
+    reply: dict[str, Any] = {
+        "success": True,
+        "presentation_id": pres.id,
+        "output_format": format,
+        "output_path": output_path,
+        "size_bytes": os.path.getsize(output_path),
+    }
     if previews:
-        reply["previews"] = done(render_slides_as_pngs(presentation_id, format))["png_files"]
+        reply["previews"] = _render(output_path, format)
     return reply
 
 
 @mcp.tool
+@agent_errors
 def presentations(
     presentation_id: str | None = None,
     action: Annotated[
@@ -695,19 +285,27 @@ def presentations(
     """List, inspect, export, duplicate or delete presentations."""
     action = action or ("show" if presentation_id else "list")
     if action == "list":
-        return list_presentations()
-    found: str = need(presentation_id, f"{action} needs presentation_id; presentations() lists them.")
+        return _list()
+    pres = store.get_presentation(need(presentation_id, f"{action} needs presentation_id; presentations() lists them."))
     if action == "show":
-        reply = done(get_presentation(found))
+        reply = _describe(pres)
         if slides:
-            reply["content"] = [done(get_slide(found, index)) for index in slides]
+            reply["content"] = [_describe_slide(pres, index) for index in slides]
         return reply
     if action == "export":
-        return done(export_presentation_source(found, output_dir))
+        return _export_source(pres, output_dir)
     if action == "duplicate":
-        return done(duplicate_presentation(found))
-    confirmed(confirm, f"presentation {found}")
-    return done(cleanup_presentation(found))
+        copy = store.duplicate_presentation(pres.id)
+        return {
+            "success": True,
+            "original_id": pres.id,
+            "new_presentation_id": copy.id,
+            "metadata": vars(copy.metadata),
+            "slide_count": len(copy.slides),
+        }
+    confirmed(confirm, f"presentation {pres.id}")
+    store.delete_presentation(pres.id)
+    return {"success": True, "presentation_id": pres.id}
 
 
 def main() -> None:

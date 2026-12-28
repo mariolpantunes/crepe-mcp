@@ -163,7 +163,7 @@ def upsert_slide(
     title: str,
     content: str,
     expected_slide_count: int | None = None,
-) -> tuple[Slide, str, int, list[str]]:
+) -> tuple[Slide, str, int]:
     """Insert or replace a slide at *index*.
 
     * index < len(slides)  → replace in-place (id preserved).
@@ -172,7 +172,7 @@ def upsert_slide(
     expected_slide_count, if given, must match the current count or this
     raises ValueError instead of guessing (see _check_expected_count).
 
-    Returns (slide, action, actual_index, warnings) where action is 'replaced' or
+    Returns (slide, action, actual_index) where action is 'replaced' or
     'appended'. actual_index is computed under the same lock as the
     mutation -- looking it up afterwards via slides.index(slide) would
     itself be a race if another call mutates the list in between.
@@ -189,10 +189,18 @@ def upsert_slide(
                 content=content,
             )
             presentation.slides[index] = slide
-            return slide, "replaced", index, []
+            return slide, "replaced", index
         slide = Slide(id=uuid.uuid4().hex[:8], title=title, content=content)
         presentation.slides.append(slide)
-        return slide, "appended", len(presentation.slides) - 1, []
+        return slide, "appended", len(presentation.slides) - 1
+
+
+def append_slide(presentation: Presentation, title: str, content: str) -> Slide:
+    """Add a slide at the end."""
+    slide = Slide(id=uuid.uuid4().hex[:8], title=title, content=content)
+    with presentation.lock:
+        presentation.slides.append(slide)
+    return slide
 
 
 def get_slide_by_index(presentation: Presentation, index: int) -> Slide:
@@ -225,7 +233,7 @@ def insert_slide(
     title: str,
     content: str,
     expected_slide_count: int | None = None,
-) -> tuple[Slide, int, list[str]]:
+) -> tuple[Slide, int]:
     """Insert a new slide at *index*, shifting slides at/after it later.
 
     index >= len(slides) inserts at the end, consistent with
@@ -233,7 +241,7 @@ def insert_slide(
     given, must match the current count or this raises ValueError instead
     of guessing (see _check_expected_count).
 
-    Returns (slide, actual_index, warnings), computed under the same lock as the
+    Returns (slide, actual_index), computed under the same lock as the
     mutation for the same reason upsert_slide does.
     """
     if index < 0:
@@ -243,7 +251,7 @@ def insert_slide(
         actual_index = min(index, len(presentation.slides))
         slide = Slide(id=uuid.uuid4().hex[:8], title=title, content=content)
         presentation.slides.insert(actual_index, slide)
-    return slide, actual_index, []
+    return slide, actual_index
 
 
 def replace_all_slides(

@@ -1,26 +1,34 @@
-"""Shared pieces of the task-level tools: run one operation, report a batch, ask before deleting."""
+"""Shared pieces of the served tools: errors an agent can act on, batches of edits, a question before deleting."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+from functools import wraps
 from typing import Any
 
 from fastmcp.exceptions import ToolError
 
 
-def done(result: dict[str, Any]) -> dict[str, Any]:
-    """The result of an operation, or ToolError when it reports a failure."""
-    if result.get("success") is False:
-        raise ToolError(str(result.get("error") or result))
-    return result
+def agent_errors[F: Callable[..., Any]](func: F) -> F:
+    """Report problems the agent can fix as tool errors whose message says what to do."""
+
+    @wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return func(*args, **kwargs)
+        except (ValueError, LookupError, OSError, RuntimeError) as error:
+            raise ToolError(str(error)) from error
+
+    return wrapper  # type: ignore[return-value]
 
 
-def apply_edits(edits: list[Any], apply: Any) -> list[dict[str, Any]]:
+def apply_edits[E, R](edits: Sequence[E], apply: Callable[[E], R]) -> list[R]:
     """Apply edits in order and stop at the first failure, saying which ones were already applied."""
-    applied: list[dict[str, Any]] = []
+    applied: list[R] = []
     for number, edit in enumerate(edits):
         try:
-            applied.append(done(apply(edit)))
-        except (ToolError, ValueError, IndexError, KeyError) as error:
+            applied.append(apply(edit))
+        except (ValueError, LookupError, OSError) as error:
             raise ToolError(
                 f"Edit {number} failed: {error}. Edits 0..{number - 1} were applied; send only the rest."
                 if number
@@ -29,7 +37,7 @@ def apply_edits(edits: list[Any], apply: Any) -> list[dict[str, Any]]:
     return applied
 
 
-def need(value: Any, message: str) -> Any:
+def need[T](value: T | None, message: str) -> T:
     """The value, or ToolError with what to pass."""
     if value is None:
         raise ToolError(message)

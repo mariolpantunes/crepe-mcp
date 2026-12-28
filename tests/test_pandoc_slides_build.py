@@ -130,7 +130,7 @@ class TestDeckStore(IsolatedTestCase):
         self.assertTrue(pages[3].startswith("# Section B\n\n## Last frame"))
 
     def test_diagram_is_an_item_with_its_labels_and_stray_raw_latex_is_a_warning(self):
-        info = data("open_document", path=str(self.deck))
+        info = data("load", path=str(self.deck))
         self.assertEqual((info["page_unit"], info["subtitle"]), ("slide", "Class 07"))
         self.assertEqual(info["numbered_items"]["diagram"], 1)
         self.assertNotIn("uncited_items", info)

@@ -91,7 +91,7 @@ class TestSlideDeck(ReaderTestCase):
 
     # I4 one frame is one page
     def test_pages_are_frames(self):
-        info = data("open_document", path=self.deck)
+        info = data("load", path=self.deck)
         self.assertEqual(info["page_unit"], "slide")
         self.assertEqual(info["pages"], FRAMES)
         second = data("read_pages", path=self.deck, first_page=2, last_page=2)
@@ -115,7 +115,7 @@ class TestSlideDeck(ReaderTestCase):
 
     # I7 title block
     def test_title_block_is_reported(self):
-        info = data("open_document", path=self.deck)
+        info = data("load", path=self.deck)
         self.assertEqual(info["title"], "Sample course")
         self.assertEqual(info["subtitle"], "Class 07 — Ensemble Models")
         self.assertEqual(info["author"], "A. Teacher")

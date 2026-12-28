@@ -76,9 +76,15 @@ def build_config_yaml(
     return yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
 
 
+def is_section_divider(content: str) -> bool:
+    """True for a slide whose only content is '# Section Title'."""
+    content = content.strip()
+    return "\n" not in content and _SECTION_DIVIDER_RE.match(content) is not None
+
+
 def _render_slide(slide: Slide) -> str:
     content = slide.content.strip()
-    if "\n" not in content.strip() and _SECTION_DIVIDER_RE.match(content):
+    if is_section_divider(content):
         # Section-divider slide (README syntax: "# Section Title" as the
         # only content). Emit the bare heading with no enclosing "## " frame:
         # wrapping it in an empty frame produces a redundant blank page

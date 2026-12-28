@@ -246,7 +246,7 @@ class TestT04DuplicatePresentation(unittest.TestCase):
 
 
 class TestT05AbsolutePathGuard(unittest.TestCase):
-    """T-05: Both compile functions must raise DocCompileError for relative paths."""
+    """T-05: Both compile functions must raise CompileError for relative paths."""
 
     def _make_doc(self):
         from crepe_mcp.doc_store import new_document
@@ -254,43 +254,43 @@ class TestT05AbsolutePathGuard(unittest.TestCase):
         return new_document(title="Guard Test")
 
     def test_compile_pdf_relative_path_raises(self):
-        from crepe_mcp.doc_compiler import DocCompileError, compile_document_to_pdf
+        from crepe_mcp.compiler import CompileError, compile_document_to_pdf
 
         doc = self._make_doc()
-        with self.assertRaises(DocCompileError) as ctx:
+        with self.assertRaises(CompileError) as ctx:
             compile_document_to_pdf(doc, "relative/report.pdf")
         self.assertIn("absolute", str(ctx.exception).lower())
 
     def test_compile_pdf_bare_filename_raises(self):
-        from crepe_mcp.doc_compiler import DocCompileError, compile_document_to_pdf
+        from crepe_mcp.compiler import CompileError, compile_document_to_pdf
 
         doc = self._make_doc()
-        with self.assertRaises(DocCompileError):
+        with self.assertRaises(CompileError):
             compile_document_to_pdf(doc, "report.pdf")
 
     def test_compile_docx_relative_path_raises(self):
-        from crepe_mcp.doc_compiler import DocCompileError, compile_document_to_docx
+        from crepe_mcp.compiler import CompileError, compile_document_to_docx
 
         doc = self._make_doc()
-        with self.assertRaises(DocCompileError) as ctx:
+        with self.assertRaises(CompileError) as ctx:
             compile_document_to_docx(doc, "relative/report.docx")
         self.assertIn("absolute", str(ctx.exception).lower())
 
     def test_compile_docx_bare_filename_raises(self):
-        from crepe_mcp.doc_compiler import DocCompileError, compile_document_to_docx
+        from crepe_mcp.compiler import CompileError, compile_document_to_docx
 
         doc = self._make_doc()
-        with self.assertRaises(DocCompileError):
+        with self.assertRaises(CompileError):
             compile_document_to_docx(doc, "report.docx")
 
     def test_compile_pdf_absolute_path_passes_guard(self):
         """An absolute path must pass the guard (fail only on missing tool, not path check)."""
-        from crepe_mcp.doc_compiler import DocCompileError, compile_document_to_pdf
+        from crepe_mcp.compiler import CompileError, compile_document_to_pdf
 
         doc = self._make_doc()
         try:
             compile_document_to_pdf(doc, "/tmp/test_guard_crepe.pdf")
-        except DocCompileError as exc:
+        except CompileError as exc:
             msg = str(exc).lower()
             self.assertNotIn("absolute", msg, f"Should not fail on path guard for absolute path, got: {exc!r}")
         except Exception:
@@ -311,51 +311,22 @@ class TestT05AbsolutePathGuard(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# T-06  doc_exporter uses public API, not private name
+# T-06  Content checks before a build
 # ---------------------------------------------------------------------------
 
 
-class TestT06PublicApi(unittest.TestCase):
-    """T-06: doc_exporter must not use private (underscore-prefixed) exporter symbols."""
+class TestT06ContentChecks(unittest.TestCase):
+    """T-06: The linter reports what pandoc would drop or refuse, and nothing else."""
 
-    def test_render_via_libreoffice_is_public(self):
-        import crepe_mcp.exporter as exp
+    def test_section_divider_needs_no_title(self):
+        from crepe_mcp.linter import lint_presentation_content
+        from crepe_mcp.store import append_slide, new_presentation
 
-        self.assertTrue(hasattr(exp, "render_via_libreoffice"), "render_via_libreoffice not found in exporter module")
-
-    def test_find_libreoffice_is_public(self):
-        import crepe_mcp.exporter as exp
-
-        self.assertTrue(hasattr(exp, "find_libreoffice"), "find_libreoffice not found in exporter module")
-        self.assertIs(
-            exp.find_libreoffice, exp._find_libreoffice, "find_libreoffice must be an alias of _find_libreoffice"
-        )
-
-    def test_no_private_import_from_exporter(self):
-        """Check via AST that doc_exporter imports no private (_-prefixed) names from exporter."""
-        import ast
-        import os
-
-        path = os.path.join(os.path.dirname(__file__), "..", "src", "crepe_mcp", "doc_exporter.py")
-        with open(path) as f:
-            tree = ast.parse(f.read())
-        bad_imports = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and "exporter" in node.module:
-                for alias in node.names:
-                    if alias.name.startswith("_"):
-                        bad_imports.append(alias.name)
-        self.assertEqual(bad_imports, [], f"doc_exporter still imports private names: {bad_imports}")
-
-    def test_render_via_libreoffice_is_alias(self):
-        import crepe_mcp.exporter as exp
-
-        # The private function was renamed to _render_office_to_pngs (L5 fix).
-        self.assertIs(
-            exp.render_via_libreoffice,
-            exp._render_office_to_pngs,
-            "render_via_libreoffice must be an alias of _render_office_to_pngs",
-        )
+        pres = new_presentation(title="Dividers")
+        append_slide(pres, "", "# Results")
+        self.assertTrue(lint_presentation_content(pres).valid)
+        append_slide(pres, "", "Text without a heading.")
+        self.assertEqual([issue.type for issue in lint_presentation_content(pres).issues], ["missing_title"])
 
     def test_linter_detects_forbidden_latex_includegraphics(self):
         """lint_presentation_content must flag \\includegraphics as forbidden_latex.
@@ -394,33 +365,6 @@ class TestT06PublicApi(unittest.TestCase):
         report = lint_presentation_content(pres)
         forbidden_types = [i.type for i in report.issues]
         self.assertNotIn("forbidden_latex", forbidden_types, "LaTeX inside a fenced code block must not be flagged")
-
-    def test_inspect_drawio_structure_validation(self):
-        import tempfile
-
-        from crepe_mcp.drawio import inspect_drawio
-
-        xml_content = (
-            '<mxfile><diagram name="Page-1">'
-            "<mxGraphModel><root>"
-            '<mxCell id="0"/>'
-            '<mxCell id="1" parent="0"/>'
-            '<mxCell id="2" value="Node" parent="1"/>'
-            "</root></mxGraphModel>"
-            "</diagram></mxfile>"
-        )
-        with tempfile.NamedTemporaryFile(suffix=".drawio", mode="w", delete=False) as f:
-            f.write(xml_content)
-            tmp_path = f.name
-
-        try:
-            res = inspect_drawio(tmp_path)
-            self.assertTrue(res.get("success"))
-            self.assertTrue(res.get("is_valid_structure"))
-            self.assertEqual(res.get("page_count"), 1)
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -616,22 +560,29 @@ class TestT08TicketLockInterruptSafety(unittest.TestCase):
 class TestT09SubServerExports(unittest.TestCase):
     """T-09: Verify all sub-servers export expected tools."""
 
-    def test_subserver_instances_have_correct_tool_counts(self):
+    def test_each_server_offers_its_task_tools(self):
         import asyncio
 
-        from crepe_mcp.server_diagrams import ops as diag_mcp
-        from crepe_mcp.server_documents import ops as docs_mcp
-        from crepe_mcp.server_presentations import ops as pres_mcp
-        from crepe_mcp.server_reader import ops as reader_mcp
-        from crepe_mcp.server_research import ops as res_mcp
-        from crepe_mcp.server_spreadsheets import ops as xl_mcp
+        from crepe_mcp import (
+            server_diagrams,
+            server_documents,
+            server_presentations,
+            server_reader,
+            server_research,
+            server_spreadsheets,
+        )
 
-        self.assertEqual(len(asyncio.run(pres_mcp.list_tools())), 15)
-        self.assertEqual(len(asyncio.run(docs_mcp.list_tools())), 12)
-        self.assertEqual(len(asyncio.run(res_mcp.list_tools())), 7)
-        self.assertEqual(len(asyncio.run(xl_mcp.list_tools())), 4)
-        self.assertEqual(len(asyncio.run(diag_mcp.list_tools())), 3)
-        self.assertEqual(len(asyncio.run(reader_mcp.list_tools())), 9)
+        expected = {
+            server_presentations: {"build", "compile", "presentations"},
+            server_documents: {"build", "compile", "documents"},
+            server_spreadsheets: {"build", "spreadsheets"},
+            server_diagrams: {"build", "compile", "diagrams"},
+            server_reader: {"load", "read", "unload"},
+            server_research: {"search", "fetch"},
+        }
+        for server, tools in expected.items():
+            with self.subTest(server=server.__name__):
+                self.assertEqual({tool.name for tool in asyncio.run(server.mcp.list_tools())}, tools)
 
 
 class TestT10RobustnessAndNativeDrawio(unittest.TestCase):

@@ -1,8 +1,5 @@
 """CREPE — Spreadsheets sub-server: build, spreadsheets.
 
-The served tools are at the end of the file. The single operations behind them are on `ops`, which is not
-served.
-
 Run as a standalone MCP server with venv/bin/crepe-spreadsheets.
 """
 
@@ -15,8 +12,8 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field
 
-from crepe_mcp import excel as _excel
-from crepe_mcp.flow import apply_edits, done
+from crepe_mcp.excel import create_excel, inspect_excel, markdown_table_to_excel, update_excel_sheet
+from crepe_mcp.flow import agent_errors, apply_edits
 from crepe_mcp.runner import run_server
 
 SPREADSHEETS_INSTRUCTIONS = """\
@@ -27,8 +24,6 @@ CREPE Spreadsheets Engine Guidelines:
 """
 
 mcp = FastMCP("crepe-spreadsheets", instructions=SPREADSHEETS_INSTRUCTIONS)
-# The single operations behind the tools; not served. Tests call them directly.
-ops = FastMCP("crepe-spreadsheets-ops")
 
 
 @mcp.prompt("spreadsheet_model")
@@ -47,66 +42,6 @@ def spreadsheet_model_prompt(
     )
 
 
-@ops.tool
-def create_excel(
-    output_path: str,
-    sheets: list[dict] | None = None,
-    overwrite: bool = True,
-) -> dict:
-    """Create a new Excel (.xlsx) workbook with styled header rows and data rows.
-
-    output_path must be absolute. Each entry in `sheets` is an object with:
-      name    (str)        — worksheet name
-      headers (list[str])  — column titles, written as a styled header row
-      rows    (list[list]) — data rows; a cell starting with "=" becomes a formula
-
-    Example:
-      sheets=[{"name": "Metrics",
-               "headers": ["Region", "Output"],
-               "rows": [["North", 120], ["South", 95], ["Total", "=SUM(B2:B3)"]]}]
-    """
-    return _excel.create_excel(output_path=output_path, sheets=sheets, overwrite=overwrite)
-
-
-@ops.tool
-def inspect_excel(input_path: str, max_rows: int = 100) -> dict:
-    """Inspect an existing .xlsx file and return sheet names, dimensions, cell values, and formulas."""
-    return _excel.inspect_excel(input_path=input_path, max_rows=max_rows)
-
-
-@ops.tool
-def update_excel_sheet(
-    input_path: str,
-    sheet_name: str,
-    append_rows: list[list] | None = None,
-    update_cells: dict | None = None,
-) -> dict:
-    """Update an existing .xlsx sheet by appending rows or setting cell values and formulas.
-
-    input_path must be absolute and `sheet_name` must already exist in the workbook.
-      append_rows  — rows appended after the last used row, e.g. [["East", 77]]
-      update_cells — object keyed by A1-style coordinate, e.g.
-                     {"B2": 42, "C2": "=SUM(A1:B1)"}; values starting with "="
-                     are stored as formulas.
-    """
-    return _excel.update_excel_sheet(
-        input_path=input_path, sheet_name=sheet_name, append_rows=append_rows, update_cells=update_cells
-    )
-
-
-@ops.tool
-def markdown_table_to_excel(
-    markdown_table: str,
-    output_path: str,
-    sheet_name: str = "Data",
-) -> dict:
-    """Convert a GitHub Flavored Markdown table string into a styled Excel workbook."""
-    return _excel.markdown_table_to_excel(markdown_table=markdown_table, output_path=output_path, sheet_name=sheet_name)
-
-
-# --- the served tools ---
-
-
 class Sheet(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
@@ -122,6 +57,7 @@ class SheetEdit(BaseModel):
 
 
 @mcp.tool
+@agent_errors
 def build(
     path: Annotated[str, Field(description="Absolute .xlsx file.")],
     sheets: Annotated[list[Sheet] | None, Field(description="Create a workbook with these sheets.")] = None,
@@ -141,11 +77,12 @@ def build(
     if os.path.exists(path) and not overwrite:
         raise ToolError(f"{path} exists: use edits to change it, or overwrite=true to replace it.")
     if markdown_table is not None:
-        return done(markdown_table_to_excel(markdown_table, path, sheet_name))
-    return done(create_excel(path, [s.model_dump() for s in sheets or []], overwrite=True))
+        return markdown_table_to_excel(markdown_table, path, sheet_name)
+    return create_excel(path, [s.model_dump() for s in sheets or []], overwrite=True)
 
 
 @mcp.tool
+@agent_errors
 def spreadsheets(
     path: Annotated[str, Field(description="Absolute .xlsx file, or a folder to list.")],
     max_rows: int = 100,
@@ -153,7 +90,7 @@ def spreadsheets(
     """Inspect a workbook (sheets, dimensions, cells, formulas) or list the workbooks of a folder."""
     if os.path.isdir(path):
         return {"folder": path, "workbooks": sorted(n for n in os.listdir(path) if n.endswith(".xlsx"))}
-    return done(inspect_excel(path, max_rows))
+    return inspect_excel(path, max_rows)
 
 
 def main() -> None:

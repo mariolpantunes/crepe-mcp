@@ -69,6 +69,18 @@ class TestReaderFlow(IsolatedTestCase):
         call("read", path=self.pdf, save_to=str(markdown))
         self.assertTrue(markdown.is_file())
 
+    def test_save_also_answers_the_other_targets(self):
+        markdown = self.tmp_path / "all.md"
+        text = texts(call("read", path=self.pdf, queries=["the"], images=["page:1"], save_to=str(markdown)))
+        self.assertTrue(markdown.is_file())
+        for expected in (str(markdown), "### search the", "### image page:1"):
+            self.assertIn(expected, text)
+
+    def test_a_saved_file_is_reported_when_the_other_targets_fail(self):
+        text = texts(call("read", path=self.pdf, items=["table:99"], save_to=str(self.tmp_path / "one.md")))
+        self.assertIn("one.md", text)
+        self.assertIn("ERROR table:99", text)
+
     def test_unload_deletes_the_store_and_the_memory(self):
         first = texts(call("read", path=self.pdf, pages="1"))
         self.assertIn("Same result", texts(call("read", path=self.pdf, pages="1")))

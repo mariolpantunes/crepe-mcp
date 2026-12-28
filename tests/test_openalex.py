@@ -112,16 +112,5 @@ class TestOpenAlex(unittest.TestCase):
         self.assertIn("per-page=100", urls[0])
 
 
-class TestOpenAlexTool(unittest.TestCase):
-    def test_tool_is_registered(self):
-        import asyncio
-
-        from crepe_mcp.server_research import ops as mcp
-
-        names = {t.name for t in asyncio.run(mcp.list_tools())}
-        self.assertIn("openalex_search", names)
-        self.assertEqual(len(names), 7)
-
-
 if __name__ == "__main__":
     unittest.main()

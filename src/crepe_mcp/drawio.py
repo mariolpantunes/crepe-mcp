@@ -1,8 +1,6 @@
 """draw.io diagram export utilities for the CREPE MCP server.
 
-Provides two MCP-facing functions:
-  export_drawio  — run draw.io headlessly to export a diagram file.
-  inspect_drawio — parse a .drawio file offline and list its pages.
+export_drawio runs draw.io headlessly to export a diagram file.
 
 Also exports two helpers used by linter.py:
   try_decode_compressed — base64+deflate decode for compressed diagram XML.
@@ -24,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import urllib.parse
-import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
@@ -199,28 +196,25 @@ def export_drawio(
 ) -> dict:
     """Export a .drawio/.xml file using draw.io headlessly.
 
-    Returns {"success": True, "output_path": ..., "size_bytes": ...} or
-    {"success": False, "error": ...}.
+    Returns the output path, format and size; raises ValueError for a wrong request and RuntimeError when draw.io
+    is missing or fails.
     """
     # --- Validate inputs ---
     if output_format not in _VALID_FORMATS:
-        return {
-            "success": False,
-            "error": f"output_format must be one of {sorted(_VALID_FORMATS)}, got {output_format!r}",
-        }
+        raise ValueError(f"output_format must be one of {sorted(_VALID_FORMATS)}, got {output_format!r}")
     if not os.path.isabs(input_path):
-        return {"success": False, "error": f"input_path must be absolute, got {input_path!r}"}
+        raise ValueError(f"input_path must be absolute, got {input_path!r}")
     if not os.path.isabs(output_path):
-        return {"success": False, "error": f"output_path must be absolute, got {output_path!r}"}
+        raise ValueError(f"output_path must be absolute, got {output_path!r}")
     if not os.path.isfile(input_path):
-        return {"success": False, "error": f"input_path not found: {input_path!r}"}
+        raise ValueError(f"input_path not found: {input_path!r}")
 
     if not all_pages and page_index < 1:
-        return {"success": False, "error": f"page_index must be >= 1, got {page_index}"}
+        raise ValueError(f"page_index must be >= 1, got {page_index}")
 
     cmd_prefix = find_drawio()
     if cmd_prefix is None:
-        return {"success": False, "error": _drawio_not_found_error()}
+        raise RuntimeError(_drawio_not_found_error())
 
     out_dir = os.path.dirname(output_path)
     if out_dir:
@@ -255,136 +249,20 @@ def export_drawio(
             timeout=timeout,
             env=_display_env(),
         )
-    except subprocess.TimeoutExpired:
-        return {"success": False, "error": f"draw.io timed out after {timeout}s"}
-    except Exception as exc:
-        return {"success": False, "error": f"Failed to launch draw.io: {exc}"}
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"draw.io timed out after {timeout}s") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Failed to launch draw.io: {exc}") from exc
 
     if result.returncode != 0:
-        stderr = result.stderr.strip()
-        return {
-            "success": False,
-            "error": f"draw.io export failed (exit {result.returncode}):\n{stderr}",
-        }
+        raise RuntimeError(f"draw.io export failed (exit {result.returncode}):\n{result.stderr.strip()}")
 
     if not os.path.isfile(output_path):
-        return {"success": False, "error": f"draw.io did not produce the expected output: {output_path!r}"}
+        raise RuntimeError(f"draw.io did not produce the expected output: {output_path!r}")
 
     return {
         "success": True,
         "output_path": output_path,
         "output_format": output_format,
         "size_bytes": os.path.getsize(output_path),
-    }
-
-
-# ---------------------------------------------------------------------------
-# Public: list pages and structural XML validation
-# ---------------------------------------------------------------------------
-
-
-def _check_graph_model(model_elem: ET.Element, page_desc: str, warnings: list[str]) -> None:
-    root_elem = model_elem.find("root")
-    if root_elem is None:
-        warnings.append(f"{page_desc}: Missing <root> element inside <mxGraphModel>.")
-        return
-
-    cells = root_elem.findall("mxCell")
-    cell_ids: set[str] = set()
-    has_root_0 = False
-    has_root_1 = False
-
-    for cell in cells:
-        cid = cell.get("id")
-        if cid is None:
-            warnings.append(f"{page_desc}: Found <mxCell> missing 'id' attribute.")
-            continue
-        if cid in cell_ids:
-            warnings.append(f"{page_desc}: Duplicate mxCell id='{cid}'.")
-        cell_ids.add(cid)
-
-        if cid == "0":
-            has_root_0 = True
-        elif cid == "1":
-            has_root_1 = True
-
-    if not has_root_0:
-        warnings.append(f'{page_desc}: Missing base root cell <mxCell id="0"/>.')
-    if not has_root_1:
-        warnings.append(f'{page_desc}: Missing default layer cell <mxCell id="1" parent="0"/>.')
-
-
-def inspect_drawio(input_path: str) -> dict:
-    """Validate a .drawio file and return its pages and structural diagnostics without invoking draw.io.
-
-    Parses the XML (plain or zip-compressed) and validates the root structure.
-    Returns page names, indices, structural validity flag, and warnings.
-    """
-    if not os.path.isabs(input_path):
-        return {"success": False, "error": f"input_path must be absolute, got {input_path!r}"}
-    if not os.path.isfile(input_path):
-        return {"success": False, "error": f"File not found: {input_path!r}"}
-
-    try:
-        raw_bytes = read_drawio_bytes(input_path)
-    except Exception as exc:
-        return {"success": False, "error": f"Could not read file: {exc}"}
-
-    try:
-        root = ET.fromstring(raw_bytes)
-    except ET.ParseError as exc:
-        return {"success": False, "error": f"XML parse error: {exc}"}
-
-    warnings: list[str] = []
-    pages: list[dict] = []
-
-    if root.tag == "mxfile":
-        diagrams = root.findall("diagram")
-        if not diagrams:
-            warnings.append("The <mxfile> root element contains no <diagram> children.")
-
-        for i, diagram in enumerate(diagrams, start=1):
-            name = diagram.get("name", f"Page-{i}")
-            pages.append({"index": i, "name": name})
-
-            if len(diagram):
-                graph_model = diagram.find("mxGraphModel")
-                if graph_model is not None:
-                    _check_graph_model(graph_model, f"Page {i} ({name})", warnings)
-            elif diagram.text and diagram.text.strip():
-                text = diagram.text.strip()
-                # Try base64+deflate decompression first (draw.io web app format)
-                decoded = try_decode_compressed(text)
-                if decoded is not None:
-                    text = decoded
-                if text.startswith("<"):
-                    try:
-                        inner_root = ET.fromstring(text)
-                        if inner_root.tag == "mxGraphModel":
-                            _check_graph_model(inner_root, f"Page {i} ({name})", warnings)
-                    except ET.ParseError:
-                        pass
-    elif root.tag == "mxGraphModel":
-        pages.append({"index": 1, "name": "Page-1"})
-        _check_graph_model(root, "Page 1", warnings)
-    else:
-        return {
-            "success": False,
-            "error": (
-                f"Unexpected root element <{root.tag}>; "
-                "expected <mxfile> or <mxGraphModel>. "
-                "Is this a valid .drawio file?"
-            ),
-        }
-
-    if not pages:
-        return {"success": False, "error": "The file contains no diagram pages."}
-
-    return {
-        "success": True,
-        "input_path": input_path,
-        "page_count": len(pages),
-        "pages": pages,
-        "is_valid_structure": len(warnings) == 0,
-        "warnings": warnings,
     }

@@ -13,14 +13,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 from pdf_fixtures import IsolatedTestCase, build_fixture
 
+from crepe_mcp import server_reader
 from crepe_mcp.exporter import find_libreoffice
+from crepe_mcp.flow import agent_errors
 from crepe_mcp.reader.store import close_all
-from crepe_mcp.server_reader import ops as mcp
 
 SAMPLE = """\
 ---
@@ -60,6 +61,22 @@ def sort(x):
 PANDOC_FORMATS = ["md", "docx", "odt", "html", "tex", "epub"]
 
 
+# The functions behind `read`, one tool each, so that a test sees the reply of a single one.
+mcp = FastMCP("reader-functions")
+for function in (
+    server_reader.load,
+    server_reader.read_pages,
+    server_reader.read_section,
+    server_reader.search_document,
+    server_reader.list_assets,
+    server_reader.get_asset,
+    server_reader.list_changes,
+    server_reader.render_page_image,
+    server_reader.document_to_markdown,
+):
+    mcp.tool(agent_errors(function))
+
+
 def call(tool: str, **args):
     async def run():
         async with Client(mcp) as client:
@@ -80,36 +97,17 @@ class ReaderTestCase(IsolatedTestCase):
         self.addCleanup(close_all)
 
 
-class TestToolList(unittest.TestCase):
-    def test_nine_tools(self):
-        names = {t.name for t in asyncio.run(mcp.list_tools())}
-        self.assertEqual(
-            names,
-            {
-                "open_document",
-                "read_pages",
-                "read_section",
-                "search_document",
-                "list_assets",
-                "get_asset",
-                "list_changes",
-                "render_page_image",
-                "document_to_markdown",
-            },
-        )
-
-
 class TestPdf(ReaderTestCase):
     def setUp(self):
         super().setUp()
         self.pdf = str(build_fixture("ieee_single", self.tmp_path))
 
     def test_open_document_accepts_a_file_url(self):
-        info = data("open_document", path=Path(self.pdf).as_uri())
-        self.assertEqual(info["format"], data("open_document", path=self.pdf, again=True)["format"])
+        info = data("load", path=Path(self.pdf).as_uri())
+        self.assertEqual(info["format"], data("load", path=self.pdf, again=True)["format"])
 
     def test_open_document_reports_parts_and_outline(self):
-        info = data("open_document", path=self.pdf)
+        info = data("load", path=self.pdf)
         self.assertEqual(info["format"], "pdf")
         self.assertEqual(info["pages"], 17)
         self.assertEqual([p["kind"] for p in info["parts"]], ["cover", "manuscript"])
@@ -170,10 +168,10 @@ class TestPdf(ReaderTestCase):
             call("render_page_image", path=self.pdf, page=1, format="gif")
 
     def test_second_open_is_served_from_the_store(self):
-        data("open_document", path=self.pdf)
+        data("load", path=self.pdf)
         with mock.patch("crepe_mcp.reader.store._build", side_effect=AssertionError("rebuilt")):
             close_all()
-            data("open_document", path=self.pdf)
+            data("load", path=self.pdf)
 
 
 @unittest.skipUnless(shutil.which("pandoc"), "pandoc is required")
@@ -192,7 +190,7 @@ class TestPandocFormats(ReaderTestCase):
     def test_outline_title_and_search_in_every_format(self):
         for fmt, path in self.files.items():
             with self.subTest(fmt=fmt):
-                info = data("open_document", path=str(path))
+                info = data("load", path=str(path))
                 # ODT keeps its title as a styled paragraph and HTML as a level-1 heading of its own
                 self.assertIn(info["title"], ("Sample report", "Introduction"))
                 self.assertEqual(info["format"], {"tex": "latex", "md": "markdown"}.get(fmt, fmt))
@@ -202,7 +200,7 @@ class TestPandocFormats(ReaderTestCase):
                 self.assertIn("integers", data("read_section", path=str(path), heading="Method"))
 
     def test_tables_equations_and_code_become_numbered_items(self):
-        info = data("open_document", path=str(self.files["md"]))
+        info = data("load", path=str(self.files["md"]))
         self.assertEqual(info["numbered_items"], {"equation": 1, "figure": 1, "listing": 1, "table": 1})
         table = data("get_asset", path=str(self.files["md"]), asset="table:1")
         self.assertIn("| 100 | 12 |", table)
@@ -343,7 +341,7 @@ class TestPandocFormats(ReaderTestCase):
     def test_a_lone_heading_never_leaves_an_empty_page(self):
         path = self.tmp_path / "lone.md"
         path.write_text("# Title\n\n" + "word " * 900 + "\n", encoding="utf-8")
-        info = data("open_document", path=str(path))
+        info = data("load", path=str(path))
         self.assertEqual(info["pages"], 1)
         text = data("read_pages", path=str(path))
         self.assertNotIn("[blank page]", text)
@@ -352,7 +350,7 @@ class TestPandocFormats(ReaderTestCase):
     def test_a_heading_moves_with_its_block_to_the_next_page(self):
         path = self.tmp_path / "moves.md"
         path.write_text("# A\n\n" + "alpha " * 500 + "\n\n## Heading B\n\n" + "beta " * 300 + "\n", encoding="utf-8")
-        self.assertEqual(data("open_document", path=str(path))["pages"], 2)
+        self.assertEqual(data("load", path=str(path))["pages"], 2)
         first = data("read_pages", path=str(path), first_page=1, last_page=1)
         second = data("read_pages", path=str(path), first_page=2, last_page=2)
         self.assertNotIn("Heading B", first)
@@ -405,7 +403,7 @@ class TestPandocFormats(ReaderTestCase):
         long_text = "\n\n".join(f"Paragraph {i}. " + "word " * 120 for i in range(40))
         path = self.tmp_path / "long.md"
         path.write_text("# Long\n\n" + long_text, encoding="utf-8")
-        info = data("open_document", path=str(path))
+        info = data("load", path=str(path))
         self.assertGreater(info["pages"], 3)
         self.assertIn("logical", info["page_unit"])
         first = data("read_pages", path=str(path))
@@ -427,17 +425,17 @@ class TestInputChecks(ReaderTestCase):
             (str(self.tmp_path / "x.exe"), "not supported"),
         ):
             with self.subTest(path=path), self.assertRaises(ToolError) as caught:
-                call("open_document", path=path)
+                call("load", path=path)
             self.assertIn(fragment, str(caught.exception))
 
     def test_reader_roots_limit_the_readable_folders(self):
         pdf = build_fixture("ieee_single", self.tmp_path)
         with mock.patch.dict(os.environ, {"CREPE_READER_ROOTS": str(self.tmp_path / "elsewhere")}):
             with self.assertRaises(ToolError) as caught:
-                call("open_document", path=str(pdf))
+                call("load", path=str(pdf))
         self.assertIn("outside the folders", str(caught.exception))
         with mock.patch.dict(os.environ, {"CREPE_READER_ROOTS": str(self.tmp_path)}):
-            self.assertEqual(data("open_document", path=str(pdf))["pages"], 17)
+            self.assertEqual(data("load", path=str(pdf))["pages"], 17)
 
     @unittest.skipUnless(shutil.which("pandoc"), "pandoc is required")
     def test_unknown_item_and_heading(self):
