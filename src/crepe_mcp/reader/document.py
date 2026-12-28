@@ -86,8 +86,12 @@ class Page:
     markup_annots: int = 0
     sideways: bool = False  # most of its text is turned (a landscape table on a portrait page)
     lines: list[Line] = field(default_factory=list)
+    _body: list[Line] | None = field(default=None, init=False, repr=False, compare=False)
 
     def body_lines(self) -> list[Line]:
+        """The text lines in reading order; a new list, kept from the moment the order of the page is final."""
+        if self._body is not None:
+            return self._body.copy()
         return sorted((line for line in self.lines if line.region == "body"), key=lambda line: line.seq)
 
     @property
@@ -396,6 +400,7 @@ def _order(page: Page, two_columns: bool, row: float) -> None:
     )
     for seq, line in enumerate([*ordered, *rest]):
         line.seq = seq
+    page._body = ordered
 
 
 def extract(pdf_path: str | Path) -> list[Page]:

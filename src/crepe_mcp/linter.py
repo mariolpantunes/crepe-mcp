@@ -20,7 +20,6 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -209,20 +208,9 @@ def _check_markdown(
     return issues
 
 
-LINT_WORKERS = 8  # concurrent pandoc parses; each one is a separate process, the wait is what costs
-LINT_PARALLEL_MIN = 3  # fewer pieces are checked one by one
-
-
 def _check_many(jobs: list[tuple[str, dict[str, int | None]]], workdir: str | None) -> list[list[Issue]]:
-    """_check_markdown over many pieces, concurrently, with the results in the order of the jobs."""
-
-    def run(job: tuple[str, dict[str, int | None]]) -> list[Issue]:
-        return _check_markdown(job[0], workdir=workdir, **job[1])
-
-    if len(jobs) < LINT_PARALLEL_MIN:
-        return [run(job) for job in jobs]
-    with ThreadPoolExecutor(min(LINT_WORKERS, len(jobs))) as pool:
-        return list(pool.map(run, jobs))
+    """_check_markdown over many pieces, with the results in the order of the jobs."""
+    return [_check_markdown(markdown, workdir=workdir, **location) for markdown, location in jobs]
 
 
 def _pandoc_dry_run(

@@ -21,18 +21,12 @@ document's body size and line height (see ``heuristics``):
 
 from __future__ import annotations
 
-import os
-import pickle
 import re
 import statistics
-import subprocess
-import sys
-import tempfile
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from time import monotonic
 from typing import Any
 
 import pymupdf as fitz
@@ -248,11 +242,10 @@ def _geometry(
     geometry.pieces = sorted(set(pieces))
     geometry.images = sorted(set(geometry.images))
     geometry.rules.sort()
+    geometry.joined = sorted(
+        _join_rules(geometry.rules, RULE_MAX_THICKNESS * em, RULE_ALIGNMENT * em), key=lambda rule: rule[1]
+    )
     if with_tables:
-        em = metrics.body_size
-        geometry.joined = sorted(
-            _join_rules(geometry.rules, RULE_MAX_THICKNESS * em, RULE_ALIGNMENT * em), key=lambda rule: rule[1]
-        )
         geometry.ruled = _ruled_regions(geometry.joined, page, metrics)
     return geometry
 
@@ -1090,60 +1083,6 @@ def _expand(spec: str, highest: int) -> list[str]:
     return [str(n) for n in numbers]
 
 
-PARALLEL_MIN_TABLE_PAGES = 3  # fewer table pages are faster in one process than the workers' start-up
-MAX_GEOMETRY_WORKERS = 8
-WORKER_TIMEOUT = 600  # seconds all workers together may take before their pages are computed here instead
-
-
-def _geometries_in_workers(
-    pdf_path: Path,
-    numbers: list[int],
-    pages: dict[int, Page],
-    metrics: Metrics,
-    blocks: dict[int, tuple[float, float]],
-) -> dict[int, _Geometry]:
-    """Geometry (with tables) of the given pages computed by worker processes; pages a worker did not deliver are
-    simply missing from the result. Each page is independent, so the result equals computing them one by one."""
-    workers = min(len(numbers), os.cpu_count() or 1, MAX_GEOMETRY_WORKERS)
-    if workers < 2:
-        return {}
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
-    found: dict[int, _Geometry] = {}
-    with tempfile.TemporaryDirectory(prefix="crepe-geometry-") as tmp:
-        running: list[tuple[subprocess.Popen[bytes], Path]] = []
-        try:
-            deadline = monotonic() + WORKER_TIMEOUT
-            for index in range(workers):
-                share = numbers[index::workers]
-                tasks, out = Path(tmp) / f"tasks{index}.pkl", Path(tmp) / f"out{index}.pkl"
-                tasks.write_bytes(pickle.dumps([(n, pages[n], metrics, blocks[n]) for n in share]))
-                cmd = [sys.executable, "-m", "crepe_mcp.reader.geometry_worker", str(pdf_path), str(tasks), str(out)]
-                running.append(
-                    (
-                        subprocess.Popen(
-                            cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                        ),
-                        out,
-                    )
-                )
-            for process, out in running:
-                try:
-                    if process.wait(timeout=max(0.0, deadline - monotonic())) == 0 and out.is_file():
-                        found.update(pickle.loads(out.read_bytes()))
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                except Exception:  # a truncated or foreign output only loses this worker's pages
-                    pass
-        except OSError:
-            pass
-        finally:
-            for process, _ in running:
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
-    return found
-
-
 def build_assets(
     pdf_path: Path,
     pages: list[Page],
@@ -1185,26 +1124,18 @@ def build_assets(
             drawings_cache[number] = doc[number - 1].get_drawings()
         return drawings_cache[number]
 
-    def geometry_of(number: int, with_tables: bool = True) -> _Geometry:
+    def geometry_of(number: int) -> _Geometry:
+        """Images, drawings and rules of a page; its tables only when a table caption stands there (they cost most)."""
         found = geometry.get(number)
         if found is None:
             page = page_by_number[number]
             text_block = text_blocks.get((page.width, page.height), (0.0, page.height))
-            found = _geometry(doc[number - 1], page, with_tables, metrics, text_block, drawings_of(number))
+            found = _geometry(doc[number - 1], page, number in table_pages, metrics, text_block, drawings_of(number))
             geometry[number] = found
         return found
 
-    # find_tables dominates the build and every page is independent: the table pages go to worker processes
-    # (the parent meanwhile does the cheap pages); the results are those of computing them one after another.
-    if len(table_pages) >= PARALLEL_MIN_TABLE_PAGES:
-        table_blocks = {
-            n: text_blocks.get((page_by_number[n].width, page_by_number[n].height), (0.0, page_by_number[n].height))
-            for n in table_pages
-        }
-        geometry.update(_geometries_in_workers(pdf_path, sorted(table_pages), page_by_number, metrics, table_blocks))
     for number in geometry_pages:
-        if number not in geometry:
-            geometry_of(number, number in table_pages)
+        geometry_of(number)
 
     def text_block(number: int) -> tuple[float, float]:
         page = page_by_number[number]

@@ -20,11 +20,8 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from time import monotonic
 
 import pymupdf
-
-from crepe_mcp.render_worker import render_pages
 
 try:
     import fcntl
@@ -139,58 +136,17 @@ def render_office_to_pngs(
         os.remove(pdf_path)
 
 
-RENDER_PARALLEL_MIN_PAGES = 4  # fewer pages are faster in one process than the workers' start-up
-MAX_RENDER_WORKERS = 8
-RENDER_WORKER_TIMEOUT = 600  # seconds all workers together may take
-
-
-def _render_in_workers(pdf_path: str, output_dir: str, dpi: int, count: int) -> bool:
-    """Render pages 1..count with worker processes (one share of the pages each). True when every page was written;
-    on any failure the caller renders the pages itself."""
-    workers = min(count, os.cpu_count() or 1, MAX_RENDER_WORKERS)
-    if count < RENDER_PARALLEL_MIN_PAGES or workers < 2:
-        return False
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
-    running: list[subprocess.Popen[bytes]] = []
-    ok = True
-    try:
-        deadline = monotonic() + RENDER_WORKER_TIMEOUT
-        for index in range(workers):
-            pages = [str(number) for number in range(1 + index, count + 1, workers)]
-            cmd = [sys.executable, "-m", "crepe_mcp.render_worker", pdf_path, output_dir, str(dpi), *pages]
-            running.append(
-                subprocess.Popen(
-                    cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                )
-            )
-        for process in running:
-            try:
-                ok = process.wait(timeout=max(0.0, deadline - monotonic())) == 0 and ok
-            except subprocess.TimeoutExpired:
-                ok = False
-    except OSError:
-        ok = False
-    finally:
-        for process in running:
-            if process.poll() is None:
-                process.kill()
-            process.wait()
-    return ok
-
-
-def render_pdf_to_pngs(
-    pdf_path: str,
-    output_dir: str,
-    dpi: int = 150,
-) -> list[str]:
-    """Render every page of a PDF to a numbered PNG sequence via pymupdf (long PDFs in worker processes)."""
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
+def render_pdf_to_pngs(pdf_path: str, output_dir: str, dpi: int = 150) -> list[str]:
+    """Render every page of a PDF to `<output_dir>/slide_NNN.png`; returns the paths in page order."""
+    folder = Path(output_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
     with pymupdf.open(pdf_path) as doc:
-        count = len(doc)
-    expected = [os.path.join(output_dir, f"slide_{number:03d}.png") for number in range(1, count + 1)]
-    if _render_in_workers(pdf_path, output_dir, dpi, count) and all(os.path.isfile(path) for path in expected):
-        return expected
-    return render_pages(pdf_path, output_dir, dpi, list(range(1, count + 1)))
+        for number in range(1, doc.page_count + 1):
+            target = folder / f"slide_{number:03d}.png"
+            doc[number - 1].get_pixmap(dpi=dpi).save(target)
+            written.append(str(target))
+    return written
 
 
 def render_pptx_to_pngs(
