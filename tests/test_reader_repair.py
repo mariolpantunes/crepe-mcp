@@ -12,7 +12,7 @@ from pdf_fixtures import IsolatedTestCase, PaperBuilder, build_fixture, filler
 from test_reader_server import call, data
 
 from crepe_mcp.reader import repeat
-from crepe_mcp.reader.assets import _drawn_glyphs
+from crepe_mcp.reader.displays import drawn_glyphs
 from crepe_mcp.reader.store import close_all
 from crepe_mcp.reader.unicode_repair import open_pdf, repair, repair_cmap
 from crepe_mcp.server_reader import _equation_reply
@@ -100,11 +100,11 @@ class TestDrawnSymbols(unittest.TestCase):
 
     def test_curved_tall_shape_is_a_symbol(self):
         found = self.drawings(lambda s: s.draw_bezier((10, 10), (6, 13), (6, 16), (10, 19)))
-        self.assertTrue(_drawn_glyphs(found, self.BLOCK, 12.0))
+        self.assertTrue(drawn_glyphs(found, self.BLOCK, 12.0))
 
     def test_fraction_bar_is_not(self):
         found = self.drawings(lambda s: s.draw_rect(fitz.Rect(10, 20, 60, 20.5)))
-        self.assertFalse(_drawn_glyphs(found, self.BLOCK, 12.0))
+        self.assertFalse(drawn_glyphs(found, self.BLOCK, 12.0))
 
 
 class TestUnreadableEquation(IsolatedTestCase):

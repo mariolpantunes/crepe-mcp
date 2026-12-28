@@ -14,7 +14,7 @@ import pymupdf as fitz
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from crepe_mcp import server_reader  # noqa: E402
-from crepe_mcp.reader import assets, equations, indexes  # noqa: E402
+from crepe_mcp.reader import boxes, displays, equations, indexes, regions, tables  # noqa: E402
 from crepe_mcp.reader.document import extract, measure  # noqa: E402
 from crepe_mcp.reader.equations import Glyph, linear, rebuild  # noqa: E402
 
@@ -37,7 +37,7 @@ class WatermarkTest(unittest.TestCase):
             page.insert_text((72, 90), "cell")
             page.insert_text((300, 400), "header", rotate=90)
             watermark(page)
-            words = [word[4] for word in assets._content_words(page)]
+            words = [word[4] for word in tables._content_words(page)]
         self.assertEqual(sorted(words), ["cell", "header"])
 
     def test_glyphs_of_a_diagonal_line_stay_out_of_an_equation(self):
@@ -161,7 +161,7 @@ class NumberColumnTest(unittest.TestCase):
         upper, own = line("a = b", 80, 160, 82, 0), line("+ c", 90, 160, 100, 0)
         prose = [line("plain words of the running text", 36, 250, y, 0) for y in (20, 32, 44, 140)]
         metrics = SimpleNamespace(body_size=10.0, line_height=10.0, smaller=lambda size: size < 9)
-        block = assets._display_block(number, [own], [*prose, upper, own, number, other], [number, other], metrics)
+        block = displays.display_block(number, [own], [*prose, upper, own, number, other], [number, other], metrics)
         self.assertEqual(block[1], 82)
 
 
@@ -177,9 +177,9 @@ class WholeFigureTest(unittest.TestCase):
             doc.save(path)
             pages = extract(path)
             metrics = measure(pages)
-            found = assets._geometry(doc[0], pages[0], False, metrics, (50.0, 800.0))
+            found = regions.page_geometry(doc[0], pages[0], False, metrics, (50.0, 800.0))
         line = next(line for line in pages[0].lines if line.text.startswith("Figure 1"))
-        return assets._whole_figure(assets.line_box(line), chosen, found, pages[0], metrics)
+        return regions.whole_figure(boxes.line_box(line), chosen, found, pages[0], metrics)
 
     def panels(self, page):
         for x in (80, 300):
