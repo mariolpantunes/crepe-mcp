@@ -47,6 +47,14 @@ class TestToolNames(unittest.TestCase):
 
 
 class TestPresentationFlow(IsolatedTestCase):
+    def test_set_keeps_what_it_does_not_name(self):
+        deck = call(presentations, "build", slides=[{"title": "Old", "content": "text"}])["presentation_id"]
+        call(presentations, "build", presentation_id=deck, edits=[{"op": "set", "index": 0, "title": "New"}])
+        shown = call(presentations, "presentations", presentation_id=deck, slides=[0])["content"][0]
+        self.assertEqual((shown["title"], shown["content"]), ("New", "text"))
+        with self.assertRaisesRegex(ToolError, "new slide needs title and content"):
+            call(presentations, "build", presentation_id=deck, edits=[{"op": "set", "index": 5, "title": "New"}])
+
     def test_build_edit_show_delete(self):
         slides = [{"title": f"S{i}", "content": "- a"} for i in range(3)]
         made = call(presentations, "build", meta={"title": "T"}, slides=slides)
@@ -71,6 +79,24 @@ class TestPresentationFlow(IsolatedTestCase):
 
 
 class TestDocumentFlow(IsolatedTestCase):
+    def test_edits_keep_what_they_do_not_name(self):
+        edits = [
+            {"chapter": 0, "title": "One", "content": "Intro."},
+            {"chapter": 0, "section": 0, "title": "Part", "content": "Text.", "level": 3},
+            {"chapter": 0, "title": "First"},
+            {"chapter": 0, "section": 0, "content": "New text."},
+        ]
+        report = call(documents, "build", edits=edits)["document_id"]
+        source = call(documents, "documents", document_id=report, action="export")["markdown"]
+        for expected in ("# First\n\nIntro.", "### Part\n\nNew text."):
+            self.assertIn(expected, source)
+        for wrong, message in (
+            ({"chapter": 1, "content": "x"}, "new chapter needs a title"),
+            ({"chapter": 0, "section": 1, "title": "x"}, "new section needs title and content"),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(ToolError, message):
+                call(documents, "build", document_id=report, edits=[wrong])
+
     def test_build_and_export(self):
         edits = [{"chapter": 0, "title": "Intro"}, {"chapter": 0, "section": 0, "title": "Aim", "content": "text"}]
         made = call(documents, "build", meta={"title": "Report"}, edits=edits)

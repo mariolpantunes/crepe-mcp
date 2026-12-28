@@ -154,20 +154,18 @@ class Edit(BaseModel):
 def _check_edit(number: int, edit: Edit) -> None:
     if edit.delete and edit.section is not None:
         raise ToolError(f"Edit {number}: only chapters can be deleted, omit section.")
-    if not edit.delete and edit.title is None:
-        raise ToolError(f"Edit {number}: title is required.")
-    if edit.section is not None and edit.content is None:
-        raise ToolError(f"Edit {number}: a section needs content.")
+    if not (edit.delete or edit.model_fields_set & {"title", "content", "level"}):
+        raise ToolError(f"Edit {number} needs title or content. Nothing was changed.")
 
 
 def _apply_edit(doc: doc_store.Document, edit: Edit) -> None:
-    title, content = edit.title or "", edit.content or ""
     if edit.delete:
         doc_store.delete_chapter(doc, edit.chapter)
     elif edit.section is None:
-        doc_store.set_chapter(doc, edit.chapter, title, content)
+        doc_store.set_chapter(doc, edit.chapter, edit.title, edit.content)
     else:
-        doc_store.set_section(doc, edit.chapter, edit.section, title, content, level=edit.level)
+        level = edit.level if "level" in edit.model_fields_set else None
+        doc_store.set_section(doc, edit.chapter, edit.section, edit.title, edit.content, level)
 
 
 @mcp.tool

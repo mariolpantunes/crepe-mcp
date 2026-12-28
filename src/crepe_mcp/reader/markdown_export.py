@@ -41,7 +41,7 @@ def export_markdown(
     if output.exists() and output.samefile(path):
         raise ReaderError(f"output_path is the source document itself ({path.name!r}); choose another file.")
     if output.exists() and not overwrite:
-        raise ReaderError(f"{output.name!r} already exists; pass overwrite=true to replace it or choose another path.")
+        raise ReaderError(f"{output.name!r} already exists: choose another path, or pass again=true to replace it.")
     output.parent.mkdir(parents=True, exist_ok=True)
     first, last = part_range(store, part)
     suffix = path.suffix.lower()

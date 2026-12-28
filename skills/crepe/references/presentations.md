@@ -11,7 +11,7 @@ presentations(presentation_id?, action?)                 -> list, show, export, 
 ```
 
 `meta` makes the title page: do not add a slide for it. `slides` are appended.
-Change a deck with `build(presentation_id, edits=[...])`; each has `op` and `index`: `set` or `insert` (title, content), `delete`, or `move` (to). Edits apply in order; all are checked first, and if one fails while applying, the error says which were already applied.
+Change a deck with `build(presentation_id, edits=[...])`; each has `op` and `index`: `set` (title, content; an omitted one stays as it is), `insert` (title, content), `delete`, or `move` (to). Edits apply in order; all are checked first, and if one fails while applying, the error says which were already applied.
 `meta` holds title, subtitle, author, institute, date; author and institute default to the user's own values.
 `build(presentation_id, source_path=... | markdown=...)` replaces all slides by splitting on `##` and bare `#` headings.
 `presentations(id, slides=[0, 3])` shows those slides in full; `action="export"` returns the Markdown and `config.yml` (and writes them to `output_dir`); `action="delete"` needs `confirm=true`.

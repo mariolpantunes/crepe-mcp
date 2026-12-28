@@ -308,6 +308,7 @@ pre-commit install                                   # hooks mirror CI
 
 - **Reader is faster**: tables are searched only on pages with a table caption, in one process; eight papers read in 12 s instead of 33 s, with the same result. Documents are read again once after the update.
 - **`read` with `save_to`** answers the other targets of the call too; they were dropped without a word.
+- **`build` edits keep what they do not name**: a new title no longer needs the content sent again, and no longer clears a chapter's introduction.
 - **Section dividers** (`# Section Title` as the only content) need no slide title; `compile` refused them.
 - **LibreOffice conversions wait for each other**: two started together could end without a file.
 - **Internal**: the unserved `ops` servers, `doc_compiler`, `doc_exporter`, `inspect_drawio`, the worker processes, the ticket locks and `expected_slide_count` are removed; Python code that imported them must use the functions in `crepe_mcp.compiler`, `crepe_mcp.exporter` and the stores.

@@ -291,7 +291,7 @@ class TestPandocFormats(ReaderTestCase):
         data("document_to_markdown", path=str(self.files["docx"]), output_path=str(target))
         with self.assertRaises(ToolError) as caught:
             call("document_to_markdown", path=str(self.files["docx"]), output_path=str(target))
-        self.assertIn("overwrite", str(caught.exception))
+        self.assertIn("again=true", str(caught.exception))
         target.write_text("old", encoding="utf-8")
         data("document_to_markdown", path=str(self.files["docx"]), output_path=str(target), overwrite=True)
         self.assertNotEqual(target.read_text(encoding="utf-8"), "old")

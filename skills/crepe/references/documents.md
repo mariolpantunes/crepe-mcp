@@ -10,6 +10,8 @@ compile(document_id, output_path, format, previews?)                    -> check
 documents(document_id?, action?)                                        -> list, show, export, delete
 ```
 
+To change a chapter or section that exists, send only what changes: an omitted `title`, `content` or `level` stays as it is.
+
 `meta` holds title, subtitle, author, institute, date, abstract, paper_size, margin, font_size, toc, number_sections (defaults `a4paper`, `2.5cm`, `11pt`, contents and numbering on; author and institute default to the user's own values).
 An edit without `section` writes the chapter (`content` is its introduction); with `section` it writes that section; `delete=true` removes the chapter. Edits apply in order, so a chapter comes before its sections.
 `action="export"` with `output_path` writes the Markdown source; `action="delete"` needs `confirm=true`.

@@ -183,10 +183,12 @@ class SlideEdit(BaseModel):
 
 
 def _check_edit(number: int, edit: SlideEdit) -> None:
-    wanted = {"set": ("title", "content"), "insert": ("title", "content"), "delete": (), "move": ("to",)}[edit.op]
+    wanted = {"set": (), "insert": ("title", "content"), "delete": (), "move": ("to",)}[edit.op]
     missing = [name for name in wanted if getattr(edit, name) is None]
     if missing:
         raise ToolError(f"Edit {number} ({edit.op}) needs {', '.join(missing)}. Nothing was changed.")
+    if edit.op == "set" and edit.title is None and edit.content is None:
+        raise ToolError(f"Edit {number} (set) needs title or content. Nothing was changed.")
 
 
 def _apply_edit(pres: store.Presentation, edit: SlideEdit) -> None:
@@ -198,7 +200,7 @@ def _apply_edit(pres: store.Presentation, edit: SlideEdit) -> None:
         case "insert":
             store.insert_slide(pres, edit.index, edit.title or "", edit.content or "")
         case "set":
-            store.upsert_slide(pres, edit.index, edit.title or "", edit.content or "")
+            store.upsert_slide(pres, edit.index, edit.title, edit.content)
 
 
 @mcp.tool

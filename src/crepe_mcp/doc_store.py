@@ -135,20 +135,22 @@ atexit.register(_cleanup_all_doc_workdirs)
 def set_chapter(
     doc: Document,
     chapter_index: int,
-    title: str,
-    intro: str = "",
+    title: str | None = None,
+    intro: str | None = None,
 ) -> tuple[Chapter, str, int]:
-    """Add or update a top-level chapter (# Chapter Title)."""
+    """Add or update a top-level chapter (# Chapter Title); None keeps what an existing chapter has."""
     if chapter_index < 0:
         raise ValueError(f"chapter_index must be >= 0, got {chapter_index}")
     with doc.lock:
         if chapter_index < len(doc.chapters):
             ch = doc.chapters[chapter_index]
-            ch.title = title
-            ch.intro = intro
+            ch.title = ch.title if title is None else title
+            ch.intro = ch.intro if intro is None else intro
             return ch, "replaced", chapter_index
         else:
-            ch = Chapter(id=uuid.uuid4().hex[:8], title=title, intro=intro)
+            if title is None:
+                raise ValueError(f"a new chapter needs a title (chapter {chapter_index} does not exist yet)")
+            ch = Chapter(id=uuid.uuid4().hex[:8], title=title, intro=intro or "")
             doc.chapters.append(ch)
             return ch, "appended", len(doc.chapters) - 1
 
@@ -157,12 +159,12 @@ def set_section(
     doc: Document,
     chapter_index: int,
     section_index: int,
-    title: str,
-    content: str,
-    level: int = 2,
+    title: str | None = None,
+    content: str | None = None,
+    level: int | None = None,
 ) -> tuple[Section, str, int]:
-    """Add or update a section within a chapter."""
-    if level not in (2, 3):
+    """Add or update a section within a chapter; None keeps what an existing section has."""
+    if level not in (None, 2, 3):
         raise ValueError(f"level must be 2 or 3, got {level}")
     if section_index < 0:
         raise ValueError(f"section_index must be >= 0, got {section_index}")
@@ -173,12 +175,14 @@ def set_section(
 
         if section_index < len(ch.sections):
             sec = ch.sections[section_index]
-            sec.title = title
-            sec.content = content
-            sec.level = level
+            sec.title = sec.title if title is None else title
+            sec.content = sec.content if content is None else content
+            sec.level = level or sec.level
             return sec, "replaced", section_index
         else:
-            sec = Section(id=uuid.uuid4().hex[:8], title=title, content=content, level=level)
+            if title is None or content is None:
+                raise ValueError(f"a new section needs title and content (section {section_index} does not exist yet)")
+            sec = Section(id=uuid.uuid4().hex[:8], title=title, content=content, level=level or 2)
             ch.sections.append(sec)
             return sec, "appended", len(ch.sections) - 1
 

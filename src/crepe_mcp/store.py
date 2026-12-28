@@ -119,12 +119,12 @@ atexit.register(_cleanup_all_workdirs)
 def upsert_slide(
     presentation: Presentation,
     index: int,
-    title: str,
-    content: str,
+    title: str | None,
+    content: str | None,
 ) -> tuple[Slide, str, int]:
     """Insert or replace a slide at *index*.
 
-    * index < len(slides)  → replace in-place (id preserved).
+    * index < len(slides)  → replace in-place (id preserved); None keeps the title or content it has.
     * index >= len(slides) → append.
 
     Returns (slide, action, actual_index) where action is 'replaced' or
@@ -136,14 +136,16 @@ def upsert_slide(
         raise ValueError(f"Slide index must be >= 0, got {index}")
     with presentation.lock:
         if index < len(presentation.slides):
-            # Preserve the existing slide's id so the caller can detect a replace.
+            old = presentation.slides[index]
             slide = Slide(
-                id=presentation.slides[index].id,
-                title=title,
-                content=content,
+                id=old.id,  # kept, so the caller can detect a replace
+                title=old.title if title is None else title,
+                content=old.content if content is None else content,
             )
             presentation.slides[index] = slide
             return slide, "replaced", index
+        if title is None or content is None:
+            raise ValueError(f"a new slide needs title and content (slide {index} does not exist yet)")
         slide = Slide(id=uuid.uuid4().hex[:8], title=title, content=content)
         presentation.slides.append(slide)
         return slide, "appended", len(presentation.slides) - 1
